@@ -6,6 +6,9 @@ class ApiConfig(AppConfig):
     name = 'api'
 
     def ready(self):
+        # Every email the site sends (sign-up, password reset, orders) waits in the admin Outbox.
+        from django.conf import settings
+        settings.EMAIL_BACKEND = 'api.outbox.OutboxBackend'
         from . import push
         push.connect()
         from . import whatsapp

@@ -185,33 +185,8 @@ def is_agent_or_admin(user):
 
 def _send_email(to_email: str, subject: str, html_content: str, text_content: str = '') -> bool:
     """
-    Send email using Resend API (bypasses Render's Port 25 block).
-    Falls back to Django's send_mail if Resend is not configured.
+    Queue an email in the admin Outbox (through Django's mail backend). An admin sends it by hand.
     """
-    # Try Resend first
-    if resend is not None and hasattr(settings, 'RESEND_API_KEY') and settings.RESEND_API_KEY:
-        try:
-            resend.api_key = settings.RESEND_API_KEY
-            
-            params = {
-                "from": getattr(settings, 'DEFAULT_FROM_EMAIL', 'PrintHub <onboarding@resend.dev>'),
-                "to": [to_email],
-                "subject": subject,
-                "html": html_content,
-            }
-            
-            # Add text fallback if provided
-            if text_content:
-                params["text"] = text_content
-                
-            response = resend.Emails.send(params)
-            logger.info(f"✅ Email sent via Resend to {to_email}: {subject}")
-            return True
-            
-        except Exception as e:
-            logger.error(f"❌ Resend API error: {e}")
-            # Fall through to Django send_mail
-    
     # Fallback: Try Django's send_mail (works locally with console backend)
     try:
         from django.core.mail import send_mail

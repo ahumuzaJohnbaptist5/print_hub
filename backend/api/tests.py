@@ -719,108 +719,6 @@ class DropGuestTests(BaseCase):
 
 
 
-class BulkEmailTests(BaseCase):
-    def setUp(self):
-        super().setUp()
-        from unittest import mock
-        from api import views_email
-        self.ve = views_email
-        self.sent = []
-        self.patches = [
-            mock.patch.object(views_email, 'send_chunk', side_effect=lambda params: self.sent.extend(params)),
-            mock.patch.object(views_email, 'start_job', side_effect=lambda cid: views_email.run_campaign(cid)),
-            mock.patch.object(views_email, 'time', mock.Mock(sleep=lambda s: None)),
-            mock.patch.dict('os.environ', {'RESEND_API_KEY': 'test-key', 'BULK_EMAIL_DAILY_LIMIT': '3'}),
-        ]
-        for p in self.patches:
-            p.start()
-            self.addCleanup(p.stop)
-        self.as_user(self.admin)
-
-    def body(self, **kw):
-        d = {'subject': 'Hello all', 'body': 'Hi {name}, we are open.', 'audience': 'all'}
-        d.update(kw)
-        return d
-
-    def test_only_admin_can_send(self):
-        self.as_user(self.client_user)
-        self.assertEqual(self.client.post('/api/v1/email/send/', self.body(), format='json').status_code, 403)
-        self.assertEqual(self.client.get('/api/v1/email/status/').status_code, 403)
-
-    def test_send_to_everyone_skips_opted_out(self):
-        from api.models import EmailOptOut
-        EmailOptOut.objects.create(user=self.agent)
-        r = self.client.post('/api/v1/email/send/', self.body(), format='json')
-        self.assertEqual(r.status_code, 201, r.content)
-        self.assertEqual(sorted(p['to'][0] for p in self.sent), ['alice@example.com', 'boss@example.com'])
-        self.assertIn('Hi alice', self.sent[0]['text'] + self.sent[1]['text'])
-        from api.models import BulkEmail
-        c = BulkEmail.objects.get()
-        self.assertEqual((c.status, c.sent, c.total), ('done', 2, 2))
-
-    def test_daily_limit_pauses_then_resumes_next_day(self):
-        for n in (2, 3, 4):
-            User.objects.create_user(f'c{n}', f'c{n}@example.com', 'secret-pass-1', role='client')
-        r = self.client.post('/api/v1/email/send/', self.body(audience='clients'), format='json')
-        self.assertEqual(r.status_code, 201)
-        from api.models import BulkEmail, EmailQuota
-        c = BulkEmail.objects.get()
-        self.assertEqual((c.status, c.sent, c.total, len(self.sent)), ('paused', 3, 4, 3))
-        EmailQuota.objects.all().delete()            # a new day
-        r = self.client.post(f'/api/v1/email/{c.id}/resume/')
-        self.assertEqual(r.status_code, 200, r.content)
-        c.refresh_from_db()
-        self.assertEqual((c.status, c.sent), ('done', 4))
-        self.assertEqual(len({p['to'][0] for p in self.sent}), 4)
-
-    def test_test_email_goes_only_to_me(self):
-        r = self.client.post('/api/v1/email/send/', self.body(test=True), format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual([p['to'] for p in self.sent], [['boss@example.com']])
-
-    def test_needs_api_key(self):
-        import os
-        os.environ.pop('RESEND_API_KEY', None)
-        r = self.client.post('/api/v1/email/send/', self.body(), format='json')
-        self.assertEqual(r.status_code, 400)
-
-    def test_unsubscribe_link_and_prefs(self):
-        link = self.ve.unsubscribe_url(self.client_user)
-        token = link.split('t=', 1)[1]
-        self.client.credentials()
-        self.assertEqual(self.client.get('/api/v1/email/unsubscribe/', {'t': token}).status_code, 200)
-        self.assertEqual(self.client.get('/api/v1/email/unsubscribe/', {'t': 'junk'}).status_code, 400)
-        self.as_user(self.client_user)
-        self.assertFalse(self.client.get('/api/v1/email/prefs/').json()['announcements'])
-        self.assertTrue(self.client.post('/api/v1/email/prefs/', {'announcements': True}, format='json').json()['announcements'])
-
-    def test_brevo_is_used_when_its_key_is_set(self):
-        import os
-        from unittest import mock
-        os.environ['BREVO_API_KEY'] = 'brevo-test'
-        os.environ['BULK_EMAIL_FROM'] = 'PrintHub <sender@example.com>'
-        self.addCleanup(lambda: (os.environ.pop('BREVO_API_KEY', None), os.environ.pop('BULK_EMAIL_FROM', None)))
-        self.assertEqual(self.ve.provider(), 'brevo')
-        calls = []
-        ok = mock.Mock(status_code=201, text='')
-        with mock.patch('requests.post', side_effect=lambda url, **kw: (calls.append((url, kw)), ok)[1]):
-            self.ve._send_brevo([self.ve.make_params('Hi there', 'Hello {name}', self.client_user)])
-        url, kw = calls[0]
-        self.assertEqual(url, 'https://api.brevo.com/v3/smtp/email')
-        self.assertEqual(kw['headers']['api-key'], 'brevo-test')
-        self.assertEqual(kw['json']['sender'], {'name': 'PrintHub', 'email': 'sender@example.com'})
-        self.assertEqual(kw['json']['to'], [{'email': 'alice@example.com'}])
-
-    def test_recipients_list_for_manual_sending(self):
-        from api.models import EmailOptOut
-        EmailOptOut.objects.create(user=self.agent)
-        r = self.client.get('/api/v1/email/recipients/', {'audience': 'all'})
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(sorted(r.json()['emails']), ['alice@example.com', 'boss@example.com'])
-        self.as_user(self.client_user)
-        self.assertEqual(self.client.get('/api/v1/email/recipients/').status_code, 403)
-
-
 class OutboxTests(BaseCase):
     def test_emails_are_kept_and_sent_by_hand(self):
         from django.core.mail import send_mail
@@ -842,22 +740,43 @@ class OutboxTests(BaseCase):
         self.assertEqual(self.client.get('/api/v1/outbox/').status_code, 403)
 
 
-class ManualAnnouncementTests(BaseCase):
+class AnnouncementTests(BaseCase):
+    def send(self, **kw):
+        body = {'subject': 'News', 'body': 'Hi {name}, we are open.', 'audience': 'all'}
+        body.update(kw)
+        return self.client.post('/api/v1/email/send/', body, format='json')
+
+    def test_only_admin_can_send(self):
+        self.as_user(self.client_user)
+        self.assertEqual(self.send().status_code, 403)
+        self.assertEqual(self.client.get('/api/v1/email/status/').status_code, 403)
+
     def test_announcement_waits_in_outbox_in_batches(self):
-        import os
-        from api.models import BulkEmail, OutboxEmail
-        os.environ['EMAIL_PROVIDER'] = 'outbox'
-        self.addCleanup(lambda: os.environ.pop('EMAIL_PROVIDER', None))
+        from api.models import BulkEmail, EmailOptOut, OutboxEmail
         for n in range(42):
             User.objects.create_user(f'u{n}', f'u{n}@example.com', 'secret-pass-1', role='client')
+        EmailOptOut.objects.create(user=self.agent)               # switched announcements off
         self.as_user(self.admin)
-        self.assertTrue(self.client.get('/api/v1/email/status/').json()['configured'])
-        r = self.client.post('/api/v1/email/send/', {'subject': 'News', 'body': 'Hi {name}, we are open.', 'audience': 'all'}, format='json')
+        r = self.send()
         self.assertEqual(r.status_code, 201, r.content)
         rows = list(OutboxEmail.objects.filter(kind='announce').order_by('id'))
-        self.assertEqual([len(x.bcc.split(',')) for x in rows], [40, 5])
+        sizes = [len(x.bcc.split(',')) for x in rows]
+        self.assertEqual(sum(sizes), 44)                          # 42 + alice + boss, not the opted-out agent
+        self.assertTrue(all(s <= 20 for s in sizes))
         self.assertIn('Hi there', rows[0].body)
+        self.assertNotIn('agent@example.com', ','.join(x.bcc for x in rows))
         self.assertEqual(BulkEmail.objects.get().status, 'done')
-        r = self.client.post('/api/v1/email/send/', {'subject': 'News', 'body': 'Hello {name}, test', 'audience': 'all', 'test': True}, format='json')
+
+    def test_test_email_goes_only_to_me(self):
+        from api.models import OutboxEmail
+        self.as_user(self.admin)
+        r = self.send(test=True)
         self.assertEqual((r.status_code, r.json().get('queued')), (200, True))
-        self.assertEqual(OutboxEmail.objects.filter(to='boss@example.com').count(), 1)
+        row = OutboxEmail.objects.get()
+        self.assertEqual((row.to, row.bcc), ('boss@example.com', ''))
+
+    def test_prefs_toggle(self):
+        self.as_user(self.client_user)
+        self.assertTrue(self.client.get('/api/v1/email/prefs/').json()['announcements'])
+        self.assertFalse(self.client.post('/api/v1/email/prefs/', {'announcements': False}, format='json').json()['announcements'])
+        self.assertTrue(self.client.post('/api/v1/email/prefs/', {'announcements': True}, format='json').json()['announcements'])
