@@ -61,7 +61,8 @@ export default function Pay() {
   const submit = async (e) => {
     e.preventDefault(); setBusy(true); setErrors({}); setFormError('');
     try {
-      const r = await api.post(`/orders/${id}/pay/`, { payment_method: method, customer_phone: phone, transaction_id: tx, transaction_message: msg, save_method: save });
+      const r = await api.post(`/orders/${id}/pay/`, { payment_method: method, customer_phone: phone, transaction_id: tx, transaction_message: msg, save_method: save }, { queue: 'Your payment details' });
+      if (r.queued) { toast.success('Saved. Your payment details will be sent when you are back online.'); nav(`/orders/${id}`, { replace: true }); return; }
       toast.success('Payment submitted. An administrator will verify it shortly.');
       nav(`/payments/${r.payment.id}`, { replace: true });
     } catch (err) {

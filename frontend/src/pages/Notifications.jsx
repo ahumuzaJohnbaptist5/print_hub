@@ -12,10 +12,10 @@ export default function Notifications() {
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(1);
   const { data, loading, error, reload } = useFetch('/notifications/', { unread: filter, page });
-  const open = async (n) => { if (!n.is_read) await api.post(`/notifications/${n.id}/read/`).catch(() => {}); const to = mapLink(n.link); if (to) nav(to); else reload(); };
+  const open = async (n) => { if (!n.is_read) await api.post(`/notifications/${n.id}/read/`, undefined, { queue: 'Notification update' }).catch(() => {}); const to = mapLink(n.link); if (to) nav(to); else reload(); };
   return (
     <div className="wrap page stack-lg">
-      <PageHead title="Notifications"><Button variant="ghost" onClick={async () => { await api.post('/notifications/read-all/'); reload(); }} disabled={!data?.unread_count}>Mark all as read</Button></PageHead>
+      <PageHead title="Notifications"><Button variant="ghost" onClick={async () => { await api.post('/notifications/read-all/', undefined, { queue: 'Notification update' }); reload(); }} disabled={!data?.unread_count}>Mark all as read</Button></PageHead>
       <Chips value={filter} onChange={(v) => { setFilter(v); setPage(1); }} options={[{ value: '', label: 'All' }, { value: '1', label: `Unread${data ? ` (${data.unread_count})` : ''}` }]} />
       <ErrorBox error={error} retry={reload} />
       {loading && !data ? <Skeleton n={4} /> : data?.results.length === 0 ? <Empty title="Nothing here">Order and payment updates will appear here.</Empty> : (

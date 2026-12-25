@@ -17,7 +17,7 @@ export default function ReportIssue({ order }) {
   const openOne = data?.issues?.some((i) => i.status === 'open');
   const send = async () => {
     setBusy(true);
-    try { const r = await api.post(`/orders/${order.id}/issues/`, { kind, message }); toast.success(r.detail); setOpen(false); setKind(''); setMessage(''); reload(); }
+    try { const r = await api.post(`/orders/${order.id}/issues/`, { kind, message }, { queue: 'Your problem report' }); toast.success(r.detail); setOpen(false); setKind(''); setMessage(''); reload(); }
     catch (e) { toast.error(e.message); } finally { setBusy(false); }
   };
   return (

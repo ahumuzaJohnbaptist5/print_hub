@@ -1,8 +1,26 @@
-/* PrintHub service worker: offline shell + web push. Never caches API responses. */
-const SHELL = 'printhub-shell-v4';
+/* PrintHub service worker: the whole app works offline, plus web push. Never caches API responses. */
+const SHELL = 'printhub-shell-v5';
+const CORE = ['/', '/icon.svg', '/logo-mark.png', '/favicon.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(['/', '/icon.svg'])).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const cache = await caches.open(SHELL);
+    await Promise.all(CORE.map((u) => cache.add(u).catch(() => {})));
+    try {
+      // Save every page file of this version, so any screen opens without a connection.
+      const res = await fetch('/asset-manifest.json', { cache: 'no-store' });
+      if (res.ok) {
+        const files = await res.json();
+        await Promise.all(files.filter((f) => !f.endsWith('.map')).map((f) => cache.match(f).then((hit) => hit || cache.add(f)).catch(() => {})));
+        const keep = new Set(files);
+        for (const req of await cache.keys()) {
+          const p = new URL(req.url).pathname;
+          if (p.startsWith('/assets/') && !keep.has(p)) await cache.delete(req);   // files from older versions
+        }
+      }
+    } catch (_) { /* offline during install: files are saved as they are used */ }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (e) => {
@@ -17,8 +35,11 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return;
   if (req.mode === 'navigate') {
-    // network first, fall back to the cached shell when offline
-    e.respondWith(fetch(req).catch(() => caches.match('/')));
+    // network first; on no connection, or a very slow one, open the saved app instead
+    e.respondWith(
+      Promise.race([fetch(req), new Promise((_, no) => setTimeout(no, 5000))])
+        .catch(() => caches.match('/').then((shell) => shell || fetch(req)))
+    );
     return;
   }
   if (url.pathname.startsWith('/assets/')) {
