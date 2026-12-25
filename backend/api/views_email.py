@@ -257,6 +257,24 @@ def email_send(request):
     return Response(ser(c), status=201)
 
 
+@api_view(['GET'])
+@permission_classes([IsAdminRole])
+def email_recipients(request):
+    """Addresses for sending by hand from your own mail app. Skips people who switched announcements off."""
+    audience = request.query_params.get('audience') or 'all'
+    if audience not in AUDIENCES:
+        return Response({'detail': 'Choose who should get this email.'}, status=400)
+    emails = list(audience_qs(audience).order_by('pk').values_list('email', flat=True))
+    seen, unique = set(), []
+    for e in emails:
+        key = e.strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(e.strip())
+    audit(request.user, 'email.manual', f'{audience}', f'{len(unique)} addresses copied')
+    return Response({'count': len(unique), 'emails': unique})
+
+
 @api_view(['POST'])
 @permission_classes([IsAdminRole])
 def email_resume(request, campaign_id):

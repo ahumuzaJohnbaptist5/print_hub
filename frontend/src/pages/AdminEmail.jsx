@@ -6,6 +6,52 @@ import { useFetch, useTitle } from '../lib/hooks';
 import { useToast } from '../lib/store';
 
 const GROUPS = [['all', 'Everyone'], ['clients', 'Students and clients'], ['agents', 'Agents']];
+const BATCH = 40;   // addresses per Gmail message (keeps the link short enough to open)
+const enc = encodeURIComponent;
+const plain = (s) => s.replace(/\{name\}/g, 'there');
+
+function ManualGmail({ form, count }) {
+  const toast = useToast();
+  const [list, setList] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState({});
+  const ready = form.subject.trim().length >= 3 && form.body.trim().length >= 5;
+  const load = async () => {
+    setBusy(true);
+    try { const r = await api.get('/email/recipients/', { audience: form.audience }); setList(r.emails); setDone({}); }
+    catch (err) { toast.error(err.message); } finally { setBusy(false); }
+  };
+  const batches = [];
+  (list || []).forEach((e, i) => { if (i % BATCH === 0) batches.push([]); batches[batches.length - 1].push(e); });
+  const text = `${plain(form.body)}\n\n--\nPrintHub. Reply STOP if you do not want these emails.`;
+  const gmailWeb = (b) => `https://mail.google.com/mail/?view=cm&fs=1&bcc=${enc(b.join(','))}&su=${enc(form.subject)}&body=${enc(text)}`;
+  const mailto = (b) => `mailto:?bcc=${enc(b.join(','))}&subject=${enc(form.subject)}&body=${enc(text)}`;
+  const copy = async (b) => { try { await navigator.clipboard.writeText(b.join(', ')); toast.success('Addresses copied.'); } catch { toast.error('Could not copy. Long-press the link instead.'); } };
+  return (
+    <section className="panel stack">
+      <h2>Or send from your own Gmail</h2>
+      <p className="muted small" style={{ margin: 0 }}>No setup needed. This opens ready-made emails in your own mail app, {BATCH} people at a time, with everyone hidden in Bcc. Gmail lets a personal account send to about 500 people a day, so spread big lists over days. Names ({'{name}'}) become "there" because one message goes to many people.</p>
+      {!list ? (
+        <div><Button variant="ghost" loading={busy} disabled={!ready || !count} onClick={load}>Get {count} addresses in batches</Button></div>
+      ) : (
+        <div className="stack">
+          <div className="muted small">{list.length} addresses in {batches.length} {batches.length === 1 ? 'batch' : 'batches'}. Send each one, then tick it off.</div>
+          {batches.map((b, i) => (
+            <div key={i} className="row" style={{ justifyContent: 'space-between', opacity: done[i] ? 0.5 : 1 }}>
+              <strong>Batch {i + 1} <span className="muted small">({b.length})</span></strong>
+              <div className="row">
+                <a className="btn sm primary" href={mailto(b)} onClick={() => setDone({ ...done, [i]: true })}>Open in Gmail app</a>
+                <a className="btn sm ghost" href={gmailWeb(b)} target="_blank" rel="noopener noreferrer" onClick={() => setDone({ ...done, [i]: true })}>Gmail on web</a>
+                <Button size="sm" variant="ghost" onClick={() => copy(b)}>Copy</Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 const STATE = { sending: 'Sending', paused: 'Paused', error: 'Stopped', done: 'Sent' };
 
 export default function AdminEmail() {
@@ -72,6 +118,8 @@ export default function AdminEmail() {
               <p className="muted small" style={{ margin: 0 }}>Only {data.remaining_today} can go out today. It will pause and you can press Resume tomorrow for the rest.</p>
             )}
           </section>
+
+          <ManualGmail form={form} count={count} />
 
           <section className="stack">
             <h2>Recent emails</h2>

@@ -1,13 +1,28 @@
 import { Component } from 'react';
+import { isChunkError, reloadForUpdate } from '../lib/lazyRetry';
 
 /** Stops one broken screen from blanking the whole app, and shows what went wrong. */
 export default class ErrorBoundary extends Component {
   state = { error: null };
   static getDerivedStateFromError(error) { return { error }; }
-  componentDidCatch(error, info) { console.error('Screen crashed:', error, info?.componentStack); }
+  componentDidCatch(error, info) {
+    console.error('Screen crashed:', error, info?.componentStack);
+    if (isChunkError(error)) reloadForUpdate();
+  }
   componentDidUpdate(prev) { if (this.state.error && prev.resetKey !== this.props.resetKey) this.setState({ error: null }); }
   render() {
     if (!this.state.error) return this.props.children;
+    if (isChunkError(this.state.error)) {
+      return (
+        <div className="wrap page">
+          <div className="alert" role="status">
+            <strong>PrintHub was just updated.</strong>
+            <p style={{ margin: '.4rem 0' }}>Reload to get the newest version.</p>
+            <button className="btn primary" onClick={() => window.location.reload()}>Reload</button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="wrap page">
         <div className="alert error" role="alert">

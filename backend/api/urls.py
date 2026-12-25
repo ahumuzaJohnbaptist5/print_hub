@@ -2,6 +2,7 @@ from django.urls import path
 
 from . import views_extra as extra
 from . import views_email as mail
+from . import views_outbox as outbox
 from . import views_more as more
 from . import views_drop as drop
 from . import (views_auth as auth, views_finance as fin, views_misc as misc, views_orders as orders,
@@ -108,6 +109,10 @@ urlpatterns = [
     path('email/send/', mail.email_send),
     path('email/<int:campaign_id>/resume/', mail.email_resume),
     path('email/prefs/', mail.email_prefs),
+    path('outbox/', outbox.outbox_list),
+    path('outbox/<int:email_id>/sent/', outbox.outbox_mark_sent),
+    path('outbox/<int:email_id>/delete/', outbox.outbox_delete),
+    path('email/recipients/', mail.email_recipients),
     path('email/unsubscribe/', mail.email_unsubscribe),
     path('wallet/', more.wallet_summary),
     path('wallet/topup/', more.wallet_topup),

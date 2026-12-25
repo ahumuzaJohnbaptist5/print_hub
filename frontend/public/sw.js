@@ -1,5 +1,5 @@
 /* PrintHub service worker: offline shell + web push. Never caches API responses. */
-const SHELL = 'printhub-shell-v3';
+const SHELL = 'printhub-shell-v4';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(['/', '/icon.svg'])).then(() => self.skipWaiting()));
@@ -24,8 +24,7 @@ self.addEventListener('fetch', (e) => {
   if (url.pathname.startsWith('/assets/')) {
     e.respondWith(
       caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(SHELL).then((c) => c.put(req, copy));
+        if (res.ok) { const copy = res.clone(); caches.open(SHELL).then((c) => c.put(req, copy)); }
         return res;
       }))
     );

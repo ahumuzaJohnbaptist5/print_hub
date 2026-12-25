@@ -810,3 +810,33 @@ class BulkEmailTests(BaseCase):
         self.assertEqual(kw['headers']['api-key'], 'brevo-test')
         self.assertEqual(kw['json']['sender'], {'name': 'PrintHub', 'email': 'sender@example.com'})
         self.assertEqual(kw['json']['to'], [{'email': 'alice@example.com'}])
+
+    def test_recipients_list_for_manual_sending(self):
+        from api.models import EmailOptOut
+        EmailOptOut.objects.create(user=self.agent)
+        r = self.client.get('/api/v1/email/recipients/', {'audience': 'all'})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(sorted(r.json()['emails']), ['alice@example.com', 'boss@example.com'])
+        self.as_user(self.client_user)
+        self.assertEqual(self.client.get('/api/v1/email/recipients/').status_code, 403)
+
+
+class OutboxTests(BaseCase):
+    def test_emails_are_kept_and_sent_by_hand(self):
+        from django.core.mail import send_mail
+        from django.test import override_settings
+        from api.models import OutboxEmail
+        with override_settings(EMAIL_BACKEND='api.outbox.OutboxBackend'):
+            send_mail('Reset your password', 'Open https://x.test/auth/reset/a/b', 'no@x.test', ['alice@example.com'])
+        e = OutboxEmail.objects.get()
+        self.assertEqual((e.to, e.kind, e.status), ('alice@example.com', 'reset', 'pending'))
+        self.as_user(self.admin)
+        r = self.client.get('/api/v1/outbox/')
+        self.assertEqual((r.status_code, r.json()['pending']), (200, 1))
+        self.assertIn('reset/a/b', r.json()['emails'][0]['body'])
+        r = self.client.post(f'/api/v1/outbox/{e.id}/sent/')
+        self.assertEqual(r.status_code, 200, r.content)
+        e.refresh_from_db()
+        self.assertEqual((e.status, e.body), ('sent', ''))       # the link is wiped once sent
+        self.as_user(self.client_user)
+        self.assertEqual(self.client.get('/api/v1/outbox/').status_code, 403)

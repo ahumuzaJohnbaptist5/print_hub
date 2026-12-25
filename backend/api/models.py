@@ -164,3 +164,19 @@ class EmailQuota(models.Model):
     """How many emails were sent through Resend on one (UTC) day, to stay inside the plan's daily limit."""
     day = models.DateField(unique=True)
     count = models.PositiveIntegerField(default=0)
+
+
+class OutboxEmail(models.Model):
+    """An email the site wanted to send. An admin sends it by hand from their own mail app, then marks it sent."""
+    to = models.CharField(max_length=254)
+    subject = models.CharField(max_length=200)
+    body = models.TextField(blank=True)
+    html = models.TextField(blank=True)
+    kind = models.CharField(max_length=10, default='other', db_index=True)   # reset, order, other
+    status = models.CharField(max_length=8, default='pending', db_index=True)   # pending, sent
+    created_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    sent_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        ordering = ['-created_at']

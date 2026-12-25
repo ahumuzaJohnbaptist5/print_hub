@@ -215,13 +215,14 @@ def _send_email(to_email: str, subject: str, html_content: str, text_content: st
     # Fallback: Try Django's send_mail (works locally with console backend)
     try:
         from django.core.mail import send_mail
+        from django.utils.html import strip_tags
         send_mail(
             subject=subject,
-            message=text_content or f"Please view in HTML-capable email client.",
+            message=text_content or strip_tags(html_content.replace("</p>", "\n\n").replace("<br>", "\n")).strip(),
             from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', None),
             recipient_list=[to_email],
             fail_silently=False,  # Changed to False so we see errors locally
-            html_message=html_content if hasattr(settings, 'DEBUG') and settings.DEBUG else None,
+            html_message=html_content,
         )
         logger.info(f"✅ Email sent via Django to {to_email}: {subject}")
         return True

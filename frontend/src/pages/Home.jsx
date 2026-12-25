@@ -11,7 +11,7 @@ function Estimator() {
   const [color, setColor] = useState(false);
   const [duplex, setDuplex] = useState(true);
   const [binding, setBinding] = useState('none');
-  const { quote } = useQuote({ page_count: pages, is_color: color, is_double_sided: duplex, binding, copies: 1 });
+  const { quote, error: quoteError } = useQuote({ page_count: pages, is_color: color, is_double_sided: duplex, binding, copies: 1 });
   return (
     <section className="estimator" aria-label="Price estimator">
       <span className="reg tl"><i /></span><span className="reg tr"><i /></span><span className="reg bl"><i /></span><span className="reg br"><i /></span>
@@ -27,7 +27,8 @@ function Estimator() {
       </div>
       <Check checked={duplex} onChange={setDuplex}>Print on both sides</Check>
       <div style={{ marginTop: '1.25rem' }}>
-        <div className="estimate-total" aria-live="polite">{quote ? ugx(quote.total).replace('UGX ', '') : '...'}<small>UGX</small></div>
+        <div className="estimate-total" aria-live="polite">{quote ? ugx(quote.total).replace('UGX ', '') : quoteError ? '--' : '...'}<small>UGX</small></div>
+        {quoteError && !quote && <p className="muted small" style={{ marginTop: '.4rem' }}>Could not load the price. <button type="button" className="btn ghost sm" onClick={() => window.location.reload()}>Try again</button></p>}
         <div className="inkbar" aria-hidden="true"><i /><i /><i /><i /></div>
         {quote && <p className="muted small" style={{ marginTop: '.6rem' }}>{quote.effective_pages} sheet side{quote.effective_pages === 1 ? '' : 's'} at {ugx(quote.price_per_unit)}{quote.binding_cost ? ` plus ${ugx(quote.binding_cost)} binding` : ''}.</p>}
       </div>

@@ -131,7 +131,13 @@ def staff_order_action(request, order_id):
                 order.status = 'cancelled'
                 order.cancellation_reason = clean_text(request.data.get('cancellation_reason') or request.data.get('reason'), 500)
                 order.cancelled_at = timezone.now()
-                order.save(update_fields=['status', 'cancellation_reason', 'cancelled_at'])
+                try:
+                    with transaction.atomic():
+                        order.save(update_fields=['status', 'cancellation_reason', 'cancelled_at'])
+                except Exception as exc:                  # e.g. an old order whose price cannot be recalculated
+                    logger.warning('Cancel via save() failed for order %s: %s', order.id, exc)
+                    Order.objects.filter(pk=order.pk).update(status='cancelled', cancellation_reason=order.cancellation_reason,
+                                                             cancelled_at=order.cancelled_at)
                 msg = f'Order #{order.id} has been CANCELLED.'
             elif action == 'postpone_order':
                 if order.status in ('collected', 'cancelled'):
@@ -139,8 +145,7 @@ def staff_order_action(request, order_id):
                 minutes = as_int(request.data.get('extra_minutes'), 30)
                 if not minutes or not (0 < minutes <= 1440):
                     return _bad('Please enter a valid number of minutes (1-1440).')
-                order.postponed_minutes += minutes
-                order.save(update_fields=['postponed_minutes'])
+                Order.objects.filter(pk=order.pk).update(postponed_minutes=(order.postponed_minutes or 0) + minutes)
                 msg = f'Order #{order.id} postponed by {minutes} minutes.'
             elif action == 'add_note':
                 note = clean_text(request.data.get('note'), 500)
@@ -154,7 +159,8 @@ def staff_order_action(request, order_id):
                 return _bad('Unknown action.')
     except Exception as exc:
         logger.error('Staff action failed: %s', exc, exc_info=True)
-        return _bad('An error occurred. Please try again.', 500)
+        why = f' ({exc.__class__.__name__}: {str(exc)[:160]})' if is_admin(user) else ''
+        return _bad('An error occurred. Please try again.' + why, 500)
 
     order.refresh_from_db()
     audit(user, f'order.{action}', f'order #{order.id}', msg)
