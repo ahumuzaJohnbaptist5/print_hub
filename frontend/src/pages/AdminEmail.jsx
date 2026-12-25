@@ -43,7 +43,7 @@ export default function AdminEmail() {
           {!data.configured && (
             <div className="panel stack">
               <strong>Email is not set up yet</strong>
-              <p className="muted small" style={{ margin: 0 }}>In Render, open Environment and add <code>RESEND_API_KEY</code> (from resend.com). Add <code>BULK_EMAIL_FROM</code> as <code>PrintHub &lt;hello@printhubug.com&gt;</code> once that domain is verified in Resend. Then redeploy.</p>
+              <p className="muted small" style={{ margin: 0 }}>In Render, open Environment and add <code>BREVO_API_KEY</code> (from brevo.com) and <code>BULK_EMAIL_FROM</code> as <code>PrintHub &lt;your verified sender email&gt;</code>. Then redeploy.</p>
             </div>
           )}
           <div className="grid cols-4">

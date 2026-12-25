@@ -793,3 +793,20 @@ class BulkEmailTests(BaseCase):
         self.as_user(self.client_user)
         self.assertFalse(self.client.get('/api/v1/email/prefs/').json()['announcements'])
         self.assertTrue(self.client.post('/api/v1/email/prefs/', {'announcements': True}, format='json').json()['announcements'])
+
+    def test_brevo_is_used_when_its_key_is_set(self):
+        import os
+        from unittest import mock
+        os.environ['BREVO_API_KEY'] = 'brevo-test'
+        os.environ['BULK_EMAIL_FROM'] = 'PrintHub <sender@example.com>'
+        self.addCleanup(lambda: (os.environ.pop('BREVO_API_KEY', None), os.environ.pop('BULK_EMAIL_FROM', None)))
+        self.assertEqual(self.ve.provider(), 'brevo')
+        calls = []
+        ok = mock.Mock(status_code=201, text='')
+        with mock.patch('requests.post', side_effect=lambda url, **kw: (calls.append((url, kw)), ok)[1]):
+            self.ve._send_brevo([self.ve.make_params('Hi there', 'Hello {name}', self.client_user)])
+        url, kw = calls[0]
+        self.assertEqual(url, 'https://api.brevo.com/v3/smtp/email')
+        self.assertEqual(kw['headers']['api-key'], 'brevo-test')
+        self.assertEqual(kw['json']['sender'], {'name': 'PrintHub', 'email': 'sender@example.com'})
+        self.assertEqual(kw['json']['to'], [{'email': 'alice@example.com'}])

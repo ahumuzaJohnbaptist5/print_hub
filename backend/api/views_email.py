@@ -1,9 +1,11 @@
-"""Email everyone: admin announcements through Resend, with an opt-out and a daily send limit.
+"""Email everyone: admin announcements through Brevo or Resend, with an opt-out and a daily send limit.
 
-Environment (all optional except the key):
-  RESEND_API_KEY            your Resend API key
-  BULK_EMAIL_FROM           e.g. "PrintHub <hello@printhubug.com>" (a domain verified in Resend)
-  BULK_EMAIL_DAILY_LIMIT    default 90 (Resend's free plan allows 100 a day)
+Environment:
+  BREVO_API_KEY             Brevo API key (free plan: about 300 a day, no domain needed, verify one sender)
+  RESEND_API_KEY            or a Resend API key (needs a verified domain)
+  EMAIL_PROVIDER            'brevo' or 'resend'. Optional: Brevo is used if its key exists, else Resend.
+  BULK_EMAIL_FROM           e.g. "PrintHub <you@gmail.com>" - must be the sender you verified
+  BULK_EMAIL_DAILY_LIMIT    default 280 for Brevo, 90 for Resend
   SITE_URL                  default https://www.printhubug.com (used in the unsubscribe link)
 """
 import html
@@ -32,8 +34,23 @@ CHUNK = 50
 
 
 # ------------------------------------------------------------------ settings and quota
-def api_key():
+def brevo_key():
+    return os.environ.get('BREVO_API_KEY', '')
+
+
+def resend_key():
     return getattr(settings, 'RESEND_API_KEY', '') or os.environ.get('RESEND_API_KEY', '')
+
+
+def provider():
+    want = os.environ.get('EMAIL_PROVIDER', '').lower()
+    if want in ('brevo', 'resend'):
+        return want
+    return 'brevo' if brevo_key() else 'resend'
+
+
+def api_key():
+    return brevo_key() if provider() == 'brevo' else resend_key()
 
 
 def from_address():
@@ -42,7 +59,7 @@ def from_address():
 
 def daily_limit():
     try:
-        return max(1, int(os.environ.get('BULK_EMAIL_DAILY_LIMIT', 90)))
+        return max(1, int(os.environ.get('BULK_EMAIL_DAILY_LIMIT', 280 if provider() == 'brevo' else 90)))
     except ValueError:
         return 90
 
@@ -106,10 +123,32 @@ def make_params(subject, body, user):
             'headers': {'List-Unsubscribe': f'<{unsubscribe_url(user)}>'}}
 
 
+def _send_brevo(params_list):
+    import requests
+    from email.utils import parseaddr
+    name, addr = parseaddr(params_list[0]['from'])
+    for p in params_list:
+        r = requests.post(
+            'https://api.brevo.com/v3/smtp/email',
+            headers={'api-key': brevo_key(), 'accept': 'application/json', 'content-type': 'application/json'},
+            json={'sender': {'name': name or 'PrintHub', 'email': addr}, 'to': [{'email': p['to'][0]}],
+                  'subject': p['subject'], 'htmlContent': p['html'], 'textContent': p['text'], 'headers': p['headers']},
+            timeout=20)
+        if r.status_code >= 400:
+            try:
+                msg = r.json().get('message') or r.text
+            except ValueError:
+                msg = r.text
+            raise RuntimeError(f'Brevo said: {str(msg)[:200]}')
+        time.sleep(0.15)
+
+
 def send_chunk(params_list):
-    """Send a list of separately addressed emails through Resend. Raises on failure."""
+    """Send a list of separately addressed emails through the chosen provider. Raises on failure."""
+    if provider() == 'brevo':
+        return _send_brevo(params_list)
     import resend
-    resend.api_key = api_key()
+    resend.api_key = resend_key()
     batch = getattr(resend, 'Batch', None)
     if batch is not None and len(params_list) > 1:
         batch.send(params_list)
@@ -168,6 +207,7 @@ def email_status(request):
     used = used_today()
     return Response({
         'configured': bool(api_key()),
+        'provider': provider(),
         'from': from_address(),
         'daily_limit': daily_limit(),
         'used_today': used,
@@ -191,7 +231,7 @@ def email_send(request):
     if audience not in AUDIENCES:
         return Response({'detail': 'Choose who should get this email.', 'field': 'audience'}, status=400)
     if not api_key():
-        return Response({'detail': 'Email is not set up yet. Add RESEND_API_KEY in Render, then try again.'}, status=400)
+        return Response({'detail': 'Email is not set up yet. Add BREVO_API_KEY (or RESEND_API_KEY) in Render, then try again.'}, status=400)
 
     if d.get('test'):
         me = request.user
@@ -202,7 +242,7 @@ def email_send(request):
         try:
             send_chunk([make_params(subject, body, me)])
         except Exception as exc:                          # noqa: BLE001
-            return Response({'detail': f'Resend refused it: {str(exc)[:200]}'}, status=502)
+            return Response({'detail': f'The email service refused it: {str(exc)[:200]}'}, status=502)
         add_used(1)
         return Response({'ok': True, 'to': me.email})
 
