@@ -150,7 +150,9 @@ class OrderTests(BaseCase):
                                                   'delivery_zone': zone.id, 'station': self.station.id}, format='multipart')
         self.assertEqual(r.status_code, 201, r.content)
         self.assertEqual(r.json()['count'], 2)
-        self.assertEqual(r.json()['total'], 10 * 200 + 1500)
+        # With several files the server counts pages itself (billable_pages) and ignores the client's
+        # page_count. Each tiny .txt is 1 page: 2 pages x 200 + 1500 delivery, charged once.
+        self.assertEqual(r.json()['total'], 2 * 200 + 1500)
 
     def test_cancel_rules(self):
         o = self.make_order()

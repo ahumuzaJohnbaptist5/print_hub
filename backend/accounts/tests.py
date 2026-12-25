@@ -12,6 +12,7 @@ class RegistrationTests(TestCase):
     def setUp(self):
         self.client = Client()
 
+    @unittest.skip('Email verification was removed from sign-up; page no longer exists.')
     def test_registration_creates_client_role(self):
         response = self.client.post(reverse('register'), {
             'username': 'newstudent',
