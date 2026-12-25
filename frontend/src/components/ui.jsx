@@ -2,18 +2,13 @@ import { cloneElement, isValidElement, useEffect, useId, useRef, useState } from
 import { Link } from 'react-router-dom';
 import { dateTime, ugx } from '../lib/format';
 
-export function Logo({ size = 28 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-      <rect width="64" height="64" rx="12" fill="currentColor" />
-      <rect x="14" y="14" width="36" height="9" fill="none" stroke="var(--paper)" strokeWidth="3" />
-      <rect x="10" y="23" width="44" height="22" rx="3" fill="var(--paper)" />
-      <rect x="18" y="37" width="28" height="14" fill="var(--sheet)" stroke="currentColor" strokeWidth="3" />
-      <circle cx="46" cy="30" r="2.5" fill="#d6006f" />
-      <rect x="21" y="41" width="9" height="2.6" fill="#0a79c0" />
-      <rect x="21" y="45.5" width="16" height="2.6" fill="currentColor" />
-    </svg>
-  );
+export function Logo({ size = 34 }) {
+  return <img src="/logo-mark.png" alt="" width={Math.round(size * 1.22)} height={size} className="logo-mark" />;
+}
+
+/** The brand name in the logo colours: navy "Print" + orange "hub". */
+export function Wordmark() {
+  return <span className="wordmark"><span className="wm-print">Print</span><span className="wm-hub">hub</span></span>;
 }
 
 export function Spinner() { return <span className="spinner" role="status" aria-label="Loading" />; }

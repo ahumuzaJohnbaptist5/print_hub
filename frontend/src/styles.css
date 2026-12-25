@@ -85,6 +85,10 @@ code, .mono { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; 
 .nav-in { display: flex; align-items: center; gap: 1.25rem; min-height: 3.75rem; }
 .brand { display: inline-flex; align-items: center; gap: .55rem; font-family: var(--font-display); font-weight: 800; font-size: 1.3rem; color: var(--ink); text-decoration: none; letter-spacing: -.03em; }
 .brand svg { width: 28px; height: 28px; }
+.logo-mark { display: block; width: auto; height: 34px; object-fit: contain; flex-shrink: 0; }
+.wordmark { font-style: italic; letter-spacing: -.035em; }
+.wm-print { color: #13357a; }
+.wm-hub { color: #ff6a00; }
 .nav-links { display: flex; gap: .25rem; margin-left: .5rem; flex: 1; }
 .nav-links a { padding: .45rem .75rem; border-radius: var(--radius); color: var(--ink-2); text-decoration: none; font-weight: 600; font-size: .95rem; }
 .nav-links a:hover { background: var(--paper-2); color: var(--ink); }

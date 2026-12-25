@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useFetch, useNow, useTitle } from '../lib/hooks';
 import { countdown } from '../lib/format';
+import { Wordmark } from '../components/ui';
 
 // Full-screen wall display. Polls every 15 s and counts down locally between polls.
 export default function LiveBoard() {
@@ -22,7 +23,7 @@ export default function LiveBoard() {
   return (
     <div className="board">
       <div className="row between">
-        <h1>PrintHub live board</h1>
+        <h1><Wordmark /> live board</h1>
         <div className="row"><span style={{ color: '#9aa0b4' }}>{new Date(now).toLocaleTimeString('en-GB')}</span><Link to="/" style={{ color: '#9aa0b4' }}>Exit</Link></div>
       </div>
       {data?.announcement && <div className="paused" style={{ background: '#0a79c0', color: '#fff' }}>{data.announcement.title}: {data.announcement.message}</div>}

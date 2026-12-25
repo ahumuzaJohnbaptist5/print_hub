@@ -9,7 +9,7 @@ import ChatWidget from './ChatWidget';
 import ErrorBoundary from './ErrorBoundary';
 import OfflineSync from './OfflineSync';
 import { LangSwitch, useT } from '../lib/i18n';
-import { Loading, Logo } from './ui';
+import { Loading, Logo, Wordmark } from './ui';
 
 export function RequireAuth({ roles, children }) {
   const { user, ready } = useAuth();
@@ -155,7 +155,7 @@ function Nav() {
   return (
     <header className="nav">
       <div className="wrap nav-in">
-        <Link to={user ? (user.is_admin ? '/admin' : user.is_agent ? '/agent' : '/dashboard') : '/'} className="brand"><Logo /> PrintHub</Link>
+        <Link to={user ? (user.is_admin ? '/admin' : user.is_agent ? '/agent' : '/dashboard') : '/'} className="brand" aria-label="PrintHub"><Logo /> <Wordmark /></Link>
         <nav className={`nav-links ${open ? 'open' : ''}`} aria-label="Main">
           {links(user, t).map(([to, label, end]) => <NavLink key={to} to={to} end={!!end}>{label}</NavLink>)}
           {!user && <NavLink className="only-m" to="/auth/register">Create account</NavLink>}
@@ -181,7 +181,7 @@ function Footer() {
   return (
     <footer className="foot">
       <div className="wrap row">
-        <div><strong>PrintHub</strong><div>Printing for Kabale University students.</div></div>
+        <div><strong><Wordmark /></strong><div>Printing for Kabale University students.</div></div>
         <div className="row" style={{ gap: '1.25rem' }}>
           <Link to="/share">Nearby share</Link>
           <Link to="/track">Track an order</Link>
