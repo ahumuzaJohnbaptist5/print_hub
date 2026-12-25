@@ -135,3 +135,32 @@ class DropSignal(models.Model):
 
     class Meta:
         ordering = ['id']
+
+
+class EmailOptOut(models.Model):
+    """A person who does not want announcement emails. Order and payment emails are not affected."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='email_optout')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class BulkEmail(models.Model):
+    """One 'email everyone' campaign. `cursor` is the last user id sent to, so a paused campaign can resume."""
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='bulk_emails')
+    subject = models.CharField(max_length=150)
+    body = models.TextField()
+    audience = models.CharField(max_length=10, default='all')       # all, clients, agents
+    total = models.PositiveIntegerField(default=0)
+    sent = models.PositiveIntegerField(default=0)
+    cursor = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=10, default='sending')     # sending, paused, error, done
+    note = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+
+class EmailQuota(models.Model):
+    """How many emails were sent through Resend on one (UTC) day, to stay inside the plan's daily limit."""
+    day = models.DateField(unique=True)
+    count = models.PositiveIntegerField(default=0)

@@ -40,6 +40,7 @@ const AdminOrders = lazy(() => import('./pages/AdminOrders'));
 const AdminPayments = lazy(() => import('./pages/AdminPayments'));
 const Finance = lazy(() => import('./pages/Finance'));
 const AdminSettings = lazy(() => import('./pages/AdminSettings'));
+const AdminEmail = lazy(() => import('./pages/AdminEmail'));
 
 function NotFound() {
   return <div className="wrap page"><h1>Page not found</h1><p className="muted">The page you asked for does not exist or has moved.</p><a className="btn primary" href="/">Go home</a></div>;
@@ -98,6 +99,7 @@ export default function App() {
           <Route path="admin/finance" element={guard(<Finance />, ['admin'])} />
           <Route path="admin/documents" element={guard(<Docs.Admin />, ['agent', 'admin'])} />
           <Route path="admin/settings" element={guard(<AdminSettings />, ['admin'])} />
+          <Route path="admin/email" element={guard(<AdminEmail />, ['admin'])} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

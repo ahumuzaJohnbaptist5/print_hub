@@ -52,6 +52,24 @@ function WhatsAppToggle() {
   );
 }
 
+function EmailToggle() {
+  const toast = useToast();
+  const { data, setData, loading } = useFetch('/email/prefs/');
+  const [busy, setBusy] = useState(false);
+  if (loading || !data) return <Skeleton h="2.5rem" />;
+  const flip = async () => {
+    setBusy(true);
+    try { setData(await api.post('/email/prefs/', { announcements: !data.announcements })); toast.success(data.announcements ? 'Announcement emails are off.' : 'Announcement emails are on.'); }
+    catch (err) { toast.error(err.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="stack">
+      <p className="muted small" style={{ margin: 0 }}>{data.email ? `Sent to ${data.email}.` : 'Add an email address to your profile details to get these.'}</p>
+      <div><Button variant={data.announcements ? 'ghost' : 'primary'} loading={busy} onClick={flip}>{data.announcements ? 'Turn off' : 'Turn on'}</Button></div>
+    </div>
+  );
+}
+
 export default function Profile() {
   useTitle('Profile');
   const { user, setUser } = useAuth();
@@ -96,6 +114,7 @@ export default function Profile() {
             <Button loading={pwBusy} type="submit">Change password</Button>
           </form>
           <section className="panel stack"><h2>Alerts</h2><p className="muted">Get a phone alert when your order is ready, even with the site closed.</p><PushToggle /></section>
+          <section className="panel stack"><h2>Announcement emails</h2><p className="muted">News from PrintHub, like new stations or opening times. Order and payment emails always arrive.</p><EmailToggle /></section>
           <section className="panel stack"><h2>WhatsApp updates</h2><p className="muted">Get order updates on WhatsApp: payment approved, ready to collect, delays.</p><WhatsAppToggle /></section>
         </div>
       </div>

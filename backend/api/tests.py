@@ -716,3 +716,80 @@ class DropGuestTests(BaseCase):
         r = self.client.post('/api/v1/drop/signal/', {'id': a['id'], 'secret': a['secret'], 'to': b['id'], 'kind': 'request'}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(self.client.get('/api/v1/drop/poll/', {'id': b['id'], 'secret': a['secret']}).status_code, 410)
+
+
+
+class BulkEmailTests(BaseCase):
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from api import views_email
+        self.ve = views_email
+        self.sent = []
+        self.patches = [
+            mock.patch.object(views_email, 'send_chunk', side_effect=lambda params: self.sent.extend(params)),
+            mock.patch.object(views_email, 'start_job', side_effect=lambda cid: views_email.run_campaign(cid)),
+            mock.patch.object(views_email, 'time', mock.Mock(sleep=lambda s: None)),
+            mock.patch.dict('os.environ', {'RESEND_API_KEY': 'test-key', 'BULK_EMAIL_DAILY_LIMIT': '3'}),
+        ]
+        for p in self.patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.as_user(self.admin)
+
+    def body(self, **kw):
+        d = {'subject': 'Hello all', 'body': 'Hi {name}, we are open.', 'audience': 'all'}
+        d.update(kw)
+        return d
+
+    def test_only_admin_can_send(self):
+        self.as_user(self.client_user)
+        self.assertEqual(self.client.post('/api/v1/email/send/', self.body(), format='json').status_code, 403)
+        self.assertEqual(self.client.get('/api/v1/email/status/').status_code, 403)
+
+    def test_send_to_everyone_skips_opted_out(self):
+        from api.models import EmailOptOut
+        EmailOptOut.objects.create(user=self.agent)
+        r = self.client.post('/api/v1/email/send/', self.body(), format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(sorted(p['to'][0] for p in self.sent), ['alice@example.com', 'boss@example.com'])
+        self.assertIn('Hi alice', self.sent[0]['text'] + self.sent[1]['text'])
+        from api.models import BulkEmail
+        c = BulkEmail.objects.get()
+        self.assertEqual((c.status, c.sent, c.total), ('done', 2, 2))
+
+    def test_daily_limit_pauses_then_resumes_next_day(self):
+        for n in (2, 3, 4):
+            User.objects.create_user(f'c{n}', f'c{n}@example.com', 'secret-pass-1', role='client')
+        r = self.client.post('/api/v1/email/send/', self.body(audience='clients'), format='json')
+        self.assertEqual(r.status_code, 201)
+        from api.models import BulkEmail, EmailQuota
+        c = BulkEmail.objects.get()
+        self.assertEqual((c.status, c.sent, c.total, len(self.sent)), ('paused', 3, 4, 3))
+        EmailQuota.objects.all().delete()            # a new day
+        r = self.client.post(f'/api/v1/email/{c.id}/resume/')
+        self.assertEqual(r.status_code, 200, r.content)
+        c.refresh_from_db()
+        self.assertEqual((c.status, c.sent), ('done', 4))
+        self.assertEqual(len({p['to'][0] for p in self.sent}), 4)
+
+    def test_test_email_goes_only_to_me(self):
+        r = self.client.post('/api/v1/email/send/', self.body(test=True), format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([p['to'] for p in self.sent], [['boss@example.com']])
+
+    def test_needs_api_key(self):
+        import os
+        os.environ.pop('RESEND_API_KEY', None)
+        r = self.client.post('/api/v1/email/send/', self.body(), format='json')
+        self.assertEqual(r.status_code, 400)
+
+    def test_unsubscribe_link_and_prefs(self):
+        link = self.ve.unsubscribe_url(self.client_user)
+        token = link.split('t=', 1)[1]
+        self.client.credentials()
+        self.assertEqual(self.client.get('/api/v1/email/unsubscribe/', {'t': token}).status_code, 200)
+        self.assertEqual(self.client.get('/api/v1/email/unsubscribe/', {'t': 'junk'}).status_code, 400)
+        self.as_user(self.client_user)
+        self.assertFalse(self.client.get('/api/v1/email/prefs/').json()['announcements'])
+        self.assertTrue(self.client.post('/api/v1/email/prefs/', {'announcements': True}, format='json').json()['announcements'])

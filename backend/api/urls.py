@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import views_extra as extra
+from . import views_email as mail
 from . import views_more as more
 from . import views_drop as drop
 from . import (views_auth as auth, views_finance as fin, views_misc as misc, views_orders as orders,
@@ -103,6 +104,11 @@ urlpatterns = [
     path('drop/poll/', drop.drop_poll),
     path('drop/signal/', drop.drop_signal),
     path('drop/leave/', drop.drop_leave),
+    path('email/status/', mail.email_status),
+    path('email/send/', mail.email_send),
+    path('email/<int:campaign_id>/resume/', mail.email_resume),
+    path('email/prefs/', mail.email_prefs),
+    path('email/unsubscribe/', mail.email_unsubscribe),
     path('wallet/', more.wallet_summary),
     path('wallet/topup/', more.wallet_topup),
     path('orders/<int:order_id>/pay-wallet/', more.pay_with_wallet),
