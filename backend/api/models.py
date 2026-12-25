@@ -1,0 +1,137 @@
+from django.conf import settings
+from django.db import models
+
+
+class WhatsAppOptIn(models.Model):
+    """A client's choice to receive order updates on WhatsApp (uses the phone number on their profile)."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='whatsapp_optin')
+    enabled = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.user} ({"on" if self.enabled else "off"})'
+
+
+class AuditLog(models.Model):
+    """Who did what, and when. Written by staff and admin actions; read by admins."""
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='audit_entries')
+    action = models.CharField(max_length=60, db_index=True)
+    target = models.CharField(max_length=120, blank=True)
+    detail = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.created_at:%Y-%m-%d %H:%M} {self.actor} {self.action} {self.target}'
+
+
+class LoyaltyRedemption(models.Model):
+    """A free-print reward that was used on an order (one reward per 10 collected orders)."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='loyalty_redemptions')
+    order = models.OneToOneField('orders.Order', null=True, blank=True, on_delete=models.SET_NULL, related_name='loyalty_redemption')
+    amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class ClassLink(models.Model):
+    """A shareable link so a whole class can print the same file, each person paying for their own copy."""
+    code = models.CharField(max_length=12, unique=True)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='class_links')
+    source_order = models.ForeignKey('orders.Order', on_delete=models.CASCADE, related_name='class_links')
+    title = models.CharField(max_length=120)
+    is_active = models.BooleanField(default=True)
+    uses = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+
+class WalletTxn(models.Model):
+    """One line in a client's prepaid wallet. Balance = sum of amounts (credits positive, spends negative)."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='wallet_txns')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    kind = models.CharField(max_length=20)          # topup, spend, refund, adjust
+    ref = models.CharField(max_length=60, blank=True)
+    note = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+
+class TopUp(models.Model):
+    """A request to add money to the wallet, confirmed the same way as an order payment (pasted SMS)."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='topups')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    payment_method = models.CharField(max_length=10)
+    customer_phone = models.CharField(max_length=20, blank=True)
+    transaction_id = models.CharField(max_length=100)
+    transaction_message = models.TextField(blank=True)
+    merchant_phone = models.CharField(max_length=15, blank=True)
+    merchant_name = models.CharField(max_length=100, blank=True)
+    status = models.CharField(max_length=10, default='pending')     # pending, approved, rejected
+    reason = models.CharField(max_length=200, blank=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+
+class OrderIssue(models.Model):
+    """A client's report that a finished order has a problem."""
+    order = models.ForeignKey('orders.Order', on_delete=models.CASCADE, related_name='issues')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='order_issues')
+    kind = models.CharField(max_length=20)          # blurry, missing, wrong, damaged, other
+    message = models.TextField(blank=True)
+    status = models.CharField(max_length=10, default='open')       # open, resolved, rejected
+    response = models.CharField(max_length=300, blank=True)
+    credit = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    handled_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+
+class Invoice(models.Model):
+    """Bill an order to a department instead of paying by mobile money."""
+    order = models.OneToOneField('orders.Order', on_delete=models.CASCADE, related_name='invoice')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='invoices')
+    department = models.CharField(max_length=120)
+    contact = models.CharField(max_length=120, blank=True)
+    note = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=10, default='requested')  # requested, approved, settled, rejected
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    settled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+
+class DropPeer(models.Model):
+    """A browser tab that is open on the Nearby share page. Short-lived: rows are removed when stale."""
+    public_id = models.CharField(max_length=32, unique=True)
+    secret = models.CharField(max_length=64)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE, related_name='drop_peers')   # empty for guests
+    name = models.CharField(max_length=40)
+    group = models.CharField(max_length=80, db_index=True)
+    last_seen = models.DateTimeField(db_index=True)
+
+
+class DropSignal(models.Model):
+    """A small message passed between two devices so they can set up a direct connection. Never carries files."""
+    to_peer = models.CharField(max_length=32, db_index=True)
+    from_peer = models.CharField(max_length=32)
+    kind = models.CharField(max_length=20)
+    payload = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['id']

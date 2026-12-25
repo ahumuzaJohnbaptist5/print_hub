@@ -1,27 +1,76 @@
+# ============================================================
+# Core Django Framework
+# ============================================================
 Django>=5.1,<5.2
 djangorestframework
 django-cors-headers
 dj-database-url
-psycopg2-binary
+
+# ============================================================
+# Database - PostgreSQL Adapter (Required for Render)
+# ============================================================
+psycopg2-binary>=2.9.0
+
+# ============================================================
+# Server & Static Files
+# ============================================================
 gunicorn
 whitenoise
 python-dotenv
+
+# ============================================================
+# Cloud Storage & Image Hosting
+# ============================================================
 cloudinary
 django-cloudinary-storage
+django-storages
+boto3
+
+# ============================================================
+# Image & File Processing
+# ============================================================
 Pillow
-django-ratelimit  # <-- ADD THIS
-django-allauth
-
-
-# Add to requirements.txt
-python-magic
 PyPDF2
+pypdf
 python-docx
 python-pptx
-Pillow
 reportlab
 
-# Additional for production
+# ============================================================
+# Rate Limiting & Caching
+# ============================================================
+django-ratelimit
 django-redis>=5.4.0
 redis>=5.0.0
-gunicorn>=21.2.0
+
+# ============================================================
+# Authentication
+# ============================================================
+django-allauth
+
+# ============================================================
+# File Detection (Linux - Render)
+# ============================================================
+python-magic
+
+# ============================================================
+# HTML/XML Parsing
+# ============================================================
+beautifulsoup4
+soupsieve
+
+# ============================================================
+# HTTP Requests & Utilities
+# ============================================================
+requests
+urllib3
+certifi
+charset-normalizer
+idna
+six
+
+# ============================================================
+# Web push (optional) and transactional email (optional)
+# ============================================================
+pywebpush
+resend

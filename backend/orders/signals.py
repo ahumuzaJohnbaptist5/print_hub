@@ -1,10 +1,13 @@
-# orders/signals.py
+# backend/orders/signals.py
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
 from decimal import Decimal
+import logging
 
 from .models import Order
+
+logger = logging.getLogger(__name__)
 
 
 @receiver(post_save, sender=Order)
@@ -18,6 +21,21 @@ def handle_order_status_change(sender, instance, created, **kwargs):
     """
     
     if created:
+        # 🚨 NEW: Send Discord alert to agents for new orders
+        try:
+            from core.discord_utils import send_discord_alert
+            send_discord_alert(
+                title="🖨️ New Order Received!",
+                message=(
+                    f"**Order ID:** #{instance.id}\n"
+                    f"**Customer:** {instance.client.get_full_name() or instance.client.username}\n"
+                    f"**File:** {instance.file_name}\n"
+                    f"**Total:** UGX {instance.total_price:,.0f}"
+                ),
+                target="agent"
+            )
+        except Exception as e:
+            logger.warning(f"Discord notification failed for new order: {e}")
         return
     
     old_status = getattr(instance, '_old_status', None)
@@ -56,32 +74,9 @@ def handle_order_status_change(sender, instance, created, **kwargs):
     elif instance.status == 'cancelled':
         create_order_notification(instance, 'cancelled')
 
-    if not created and old_status != instance.status:
-        try:
-            from whatsapp_bot.views import send_whatsapp_message
-            phone = instance.client.phone_number
-            if phone:
-                status_emoji = {
-                    'paid': '💳',
-                    'printing': '🖨️',
-                    'ready': '✅',
-                    'collected': '📦',
-                    'cancelled': '❌'
-                }.get(instance.status, '📋')
-
-                send_whatsapp_message(
-                    phone,
-                    f"{status_emoji} *order #{instance.id} update*\n\n"
-                    f"Status: *{instance.get_status_display()}*\n"
-                    f"File: {instance.file_name}\n"
-                    f"Total: {instance.total_price:,.0f} UGX\n\n"
-                    f"Track: https://printlink.pythonanywhere.com/track/?order_id={instance.id}"
-                )
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(f"WhatsApp notification failed: {e}")   
+    # WhatsApp updates are sent from api/whatsapp.py to clients who opted in; the old whatsapp_bot hook was removed.
+   
                     
-
 
 def create_order_notification(order, status_type):
     """Create notification for order status changes."""
@@ -121,8 +116,7 @@ def create_order_notification(order, status_type):
                 link=f'/orders/{order.id}/receipt/'
             )
     except Exception as e:
-        import logging
-        logging.getLogger(__name__).error(f"Notification failed for Order #{order.id}: {e}")
+        logger.error(f"Notification failed for Order #{order.id}: {e}")
 
 
 def create_financial_records(order):
@@ -177,5 +171,4 @@ def create_financial_records(order):
                 )
                 
     except Exception as e:
-        import logging
-        logging.getLogger(__name__).error(f"Financial records failed for Order #{order.id}: {e}")
+        logger.error(f"Financial records failed for Order #{order.id}: {e}")

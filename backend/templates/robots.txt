@@ -1,0 +1,25 @@
+# templates/robots.txt - Remove Sitemap line
+User-agent: *
+Allow: /
+Allow: /upload/
+Allow: /dashboard/
+Allow: /track/
+Allow: /live-board/
+Allow: /stations/
+Allow: /auth/login/
+Allow: /auth/register/
+
+Disallow: /admin/
+Disallow: /api/
+Disallow: /accounts/
+Disallow: /payments/
+Disallow: /whatsapp/
+Disallow: /webhook/
+Disallow: /notifications/
+Disallow: /finances/
+Disallow: /referrals/
+Disallow: /orders/api/
+
+# Sitemap: https://www.printhubug.com/sitemap.xml  ← REMOVE THIS LINE
+
+Crawl-delay: 2

@@ -2,6 +2,7 @@
 import json
 import logging
 import base64
+import os
 from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -22,18 +23,18 @@ from django.utils.html import strip_tags
 from stations.models import Station
 from orders.models import Order, DeliveryZone, Announcement
 from orders.utils import apply_order_status_change
+from api.utils import billable_pages
 from .helpers import (
     _user_role, _can_view_order, validate_upload_file,
     _build_order_queryset, _order_summary_counts,
-    _get_tracked_orders, send_order_confirmation_email, send_cancellation_email
+    _get_tracked_order, send_order_confirmation_email, send_cancellation_email
 )
 
-# Import file processor - wrap in try/except to avoid breaking if not installed
-try:
-    from file_processor.processors import FileProcessor
-except ImportError:
-    FileProcessor = None
-    print("Warning: file_processor not available")
+# ============================================================
+# 🚫 FILE PROCESSOR - COMPLETELY DISABLED
+# ============================================================
+FileProcessor = None
+print("⚠️ file_processor is DISABLED - file processing skipped")
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -58,7 +59,7 @@ def dashboard_view(request):
 
 
 # ============================================================
-# UPLOAD VIEW - FIXED WITH PASSPORT FORCE
+# UPLOAD VIEW - WITH MULTIPLE FILE SUPPORT
 # ============================================================
 @transaction.atomic
 def upload_view(request):
@@ -71,7 +72,8 @@ def upload_view(request):
             messages.info(request, 'Please log in or create an account to complete your upload.')
             return redirect('/auth/login/?next=/upload/')
             
-        file = request.FILES.get('file')
+        files = request.FILES.getlist('files')
+        
         page_count = request.POST.get('page_count', 1)
         is_color = request.POST.get('is_color', 'False') == 'True'
         is_double_sided = request.POST.get('is_double_sided') == 'on'
@@ -89,33 +91,28 @@ def upload_view(request):
         passport_data = request.POST.get('passport_data', '')
         scanner_data = request.POST.get('scanner_data', '')
         
-        # ============================================================
-        # 🆕 FORCE: order_type based on data presence
-        # ============================================================
-        if passport_data:
-            order_type = 'passport'
-            logger.info(f"📸 FORCED order_type to 'passport' because passport_data exists")
-        elif scanner_data:
-            order_type = 'scanned'
-            logger.info(f"📄 FORCED order_type to 'scanned' because scanner_data exists")
+        # 🛡️ FIX: Only force passport/scanned if NO regular files were uploaded!
+        if not files:
+            if passport_data:
+                order_type = 'passport'
+                logger.info(f"📸 FORCED order_type to 'passport' because passport_data exists")
+            elif scanner_data:
+                order_type = 'scanned'
+                logger.info(f"📄 FORCED order_type to 'scanned' because scanner_data exists")
         
-        if not file and (passport_data or scanner_data):
+        if not files and (passport_data or scanner_data):
             try:
                 if passport_data:
                     format, imgstr = passport_data.split(';base64,')
                     ext = format.split('/')[-1]
-                    file = ContentFile(
-                        base64.b64decode(imgstr),
-                        name=f'passport_photo.{ext}'
-                    )
+                    file = ContentFile(base64.b64decode(imgstr), name=f'passport_photo.{ext}')
+                    files = [file]
             except Exception as e:
                 logger.error(f"Error processing camera/scanner data: {e}")
                 upload_error = 'Error processing captured image.'
                 
-        if not file:
-            upload_error = 'Please select a file.'
-        else:
-            upload_error = validate_upload_file(file)
+        if not files:
+            upload_error = 'Please select at least one file.'
             
         if upload_error:
             return render(request, 'orders/upload.html', {
@@ -124,15 +121,7 @@ def upload_view(request):
                 'upload_error': upload_error,
             })
         
-        processing_result = None
-        if FileProcessor:
-            try:
-                processor = FileProcessor(file, file.name)
-                processing_result = processor.process()
-                if processing_result['success']:
-                    logger.info(f"File processed successfully: {file.name}")
-            except Exception as e:
-                logger.error(f"File processing error: {e}")
+        logger.info("📄 File processing skipped (FileProcessor disabled)")
             
         station = None
         if station_id and station_id.isdigit():
@@ -143,103 +132,102 @@ def upload_view(request):
             delivery_zone = DeliveryZone.objects.filter(id=int(delivery_zone_id)).first()
             
         try:
-            page_count_int = int(page_count)
+            total_page_count_int = int(page_count)
             copies_int = int(copies)
             
-            # ============================================================
-            # 🆕 FORCE: If passport and copies is 1, force to 6
-            # ============================================================
             if order_type == 'passport':
                 if copies_int < 6:
                     copies_int = 6
-                    logger.warning(f"📸 FORCED passport copies from 1 to 6")
+                    logger.warning(f"📸 FORCED passport copies from {copies} to 6")
             
-            if page_count_int < 1:
-                raise ValueError("Page count must be at least 1")
+            if total_page_count_int < 1:
+                total_page_count_int = len(files) 
             if copies_int < 1:
                 copies_int = 1
                 
             order_type_display = dict(Order.ORDER_TYPE_CHOICES).get(order_type, 'Document Print')
             paper_size_display = dict(Order.PAPER_SIZE_CHOICES).get(paper_size, 'A4')
             
-            extra_notes = f"Order Type: {order_type_display}\n"
-            extra_notes += f"Paper Size: {paper_size_display}\n"
-            extra_notes += f"Copies: {copies_int}"
-            
+            extra_notes = f"Order Type: {order_type_display}\nPaper Size: {paper_size_display}\nCopies: {copies_int}"
             if notes:
                 notes = f"{notes}\n{extra_notes}"
             else:
                 notes = extra_notes
 
-            # ============================================================
-            # 🆕 PASSPORT: Let the model calculate price (6 or 12 photos)
-            # ============================================================
             if order_type == 'passport':
                 is_color = True
                 binding = 'none'
                 is_double_sided = False
-                # page_count = copies (6 or 12)
-                page_count_int = copies_int
-                # ✅ Set calculated_price to 0 so model calculates it
+                total_page_count_int = copies_int
                 calculated_price = '0'
-                logger.info(f"📸 PASSPORT ORDER: copies={copies_int}, page_count={page_count_int}")
+                logger.info(f"📸 PASSPORT ORDER: copies={copies_int}, page_count={total_page_count_int}")
                 
             elif order_type == 'scanned':
                 binding = 'none'
                 is_double_sided = False
-                page_count_int = copies_int if copies_int > page_count_int else page_count_int
+                total_page_count_int = copies_int if copies_int > total_page_count_int else total_page_count_int
 
-            order = Order(
-                client=request.user,
-                station=station,
-                file=file,
-                file_name=file.name,
-                page_count=page_count_int,
-                is_color=is_color,
-                is_double_sided=is_double_sided,
-                binding=binding,
-                delivery_type=delivery_type,
-                delivery_zone=delivery_zone,
-                notes=notes,
-                status='pending',
-                order_type=order_type,
-                paper_size=paper_size,
-                copies=copies_int,
-            )
+            created_orders = []
+            pages_per_file = max(1, total_page_count_int // len(files))
             
-            if processing_result and processing_result.get('success'):
-                order.file_metadata = processing_result.get('info', {})
-                if processing_result.get('preview'):
-                    order.file_preview = processing_result['preview'].get('preview', '')
-                    if 'thumbnail' in processing_result['preview']:
-                        order.file_thumbnail = processing_result['preview'].get('thumbnail', '')
-            
-            # ✅ Only set total_price if calculated_price is NOT 0
-            if calculated_price and calculated_price != '0':
-                try:
-                    js_price = Decimal(str(calculated_price))
-                    if js_price > 0:
-                        order.total_price = js_price
-                except Exception:
-                    pass
-                    
-            order.save()
-            
-            logger.info(f"📸 PASSPORT SAVED: order #{order.id}, copies={order.copies}, page_count={order.page_count}, total_price={order.total_price}")
-            
-            try:
-                send_order_confirmation_email(order)
-            except Exception as e:
-                logger.error(f"Failed to send confirmation email for order #{order.id}: {e}", exc_info=True)
+            for idx, current_file in enumerate(files):
+                if hasattr(current_file, 'name'): 
+                    err = validate_upload_file(current_file)
+                    if err:
+                        upload_error = f"Error in {current_file.name}: {err}"
+                        return render(request, 'orders/upload.html', {
+                            'stations': stations, 'delivery_zones': delivery_zones, 'upload_error': upload_error,
+                        })
                 
-            messages.success(request, f'Order #{order.id} submitted! Total: {order.total_price:,.0f} UGX')
+                file_pages = pages_per_file
+                if order_type != 'passport':
+                    file_pages = billable_pages(current_file, total_page_count_int, len(files))
+                    if file_pages is None:
+                        raise ValueError(f'Could not count the pages in {current_file.name}.')
+                    if order_type == 'scanned':
+                        file_pages = max(file_pages, copies_int)
+                elif not current_file.name.lower().endswith(('.png', '.jpg', '.jpeg')):
+                    raise ValueError('Passport orders need a photo (PNG or JPG).')
+
+                file_notes = f"{notes}\n(File {idx+1} of {len(files)})" if len(files) > 1 else notes
+
+                order = Order(
+                    client=request.user,
+                    station=station,
+                    file=current_file,
+                    file_name=current_file.name if hasattr(current_file, 'name') else f'file_{idx+1}',
+                    page_count=file_pages,
+                    is_color=is_color,
+                    is_double_sided=is_double_sided,
+                    binding=binding,
+                    delivery_type=delivery_type,
+                    delivery_zone=delivery_zone,
+                    notes=file_notes,
+                    status='pending',
+                    order_type=order_type,
+                    paper_size=paper_size,
+                    copies=copies_int,
+                )
+                
+                order.save()
+                created_orders.append(order)
+                logger.info(f"✅ ORDER SAVED: order #{order.id}, file={order.file_name}")
+                
+                try:
+                    send_order_confirmation_email(order)
+                except Exception as e:
+                    logger.error(f"Failed to send confirmation email for order #{order.id}: {e}", exc_info=True)
             
-            # Redirect based on order type
-            if order.order_type == 'passport':
-                return redirect('passport_receipt', order_id=order.id)
+            if len(created_orders) == 1:
+                messages.success(request, f'Order #{created_orders[0].id} submitted! Total: {created_orders[0].total_price:,.0f} UGX')
+                if created_orders[0].order_type == 'passport':
+                    return redirect('passport_receipt', order_id=created_orders[0].id)
+                else:
+                    return redirect('order_receipt', order_id=created_orders[0].id)
             else:
-                return redirect('order_receipt', order_id=order.id)
-            
+                messages.success(request, f'🎉 Successfully placed {len(created_orders)} separate orders! Check your dashboard.')
+                return redirect('dashboard')
+                
         except ValueError as e:
             upload_error = f'Invalid input: {str(e)}'
         except Exception as e:
@@ -260,14 +248,11 @@ def upload_view(request):
 
 
 # ============================================================
-# PASSPORT RECEIPT VIEW - DIRECT
+# PASSPORT RECEIPT VIEW
 # ============================================================
 @login_required
 def passport_receipt_view(request, order_id):
-    """Direct passport receipt view"""
-    if not str(order_id).isdigit():
-        return HttpResponseForbidden('Invalid order ID.')
-    order = get_object_or_404(Order.objects.select_related('station', 'delivery_zone'), id=int(order_id))
+    order = get_object_or_404(Order.objects.select_related('station', 'delivery_zone'), id=order_id)
     if not _can_view_order(request.user, order):
         return HttpResponseForbidden('You do not have permission to view this receipt.')
     estimated_ready = order.estimated_ready_at()
@@ -286,13 +271,11 @@ def passport_receipt_view(request, order_id):
 
 
 # ============================================================
-# ORDER RECEIPT VIEW - FOR DOCUMENTS
+# ORDER RECEIPT VIEW
 # ============================================================
 @login_required
 def order_receipt_view(request, order_id):
-    if not str(order_id).isdigit():
-        return HttpResponseForbidden('Invalid order ID.')
-    order = get_object_or_404(Order.objects.select_related('station', 'delivery_zone'), id=int(order_id))
+    order = get_object_or_404(Order.objects.select_related('station', 'delivery_zone'), id=order_id)
     if not _can_view_order(request.user, order):
         return HttpResponseForbidden('You do not have permission to view this receipt.')
     estimated_ready = order.estimated_ready_at()
@@ -316,11 +299,8 @@ def order_receipt_view(request, order_id):
 @login_required
 @transaction.atomic
 def cancel_order_view(request, order_id):
-    if not str(order_id).isdigit():
-        messages.error(request, 'Invalid order ID.')
-        return redirect('dashboard')
     try:
-        order = Order.objects.select_for_update().get(id=int(order_id))
+        order = Order.objects.select_for_update().get(id=order_id)
     except Order.DoesNotExist:
         messages.error(request, 'Order not found.')
         return redirect('dashboard')
@@ -365,24 +345,65 @@ def my_orders_view(request):
 
 
 # ============================================================
-# DOWNLOAD ORDER FILE VIEW
+# DOWNLOAD ORDER FILE VIEW (BULLETPROOF VERSION)
 # ============================================================
+def _can_download_order_file(user, order):
+    """Owner OR any privileged role can download."""
+    if order.client == user:
+        return True
+    if user.is_superuser or getattr(user, 'is_staff', False):
+        return True
+    role = str(getattr(user, 'role', '') or '').lower().strip()
+    return role in ('admin', 'agent', 'super_admin', 'manager', 'staff')
+
+
 @login_required
 def download_order_file_view(request, order_id):
-    if not str(order_id).isdigit():
-        return HttpResponseForbidden('Invalid order ID.')
-    order = get_object_or_404(Order, id=int(order_id))
-    user = request.user
-    if _user_role(user) not in ('admin', 'agent') and order.client != user:
+    """
+    Bulletproof download:
+    - Cloudinary: redirects to the exact URL the storage layer built
+      (no resource_type guessing → no 404s), forces attachment on images/videos only.
+    - Local storage (dev): streams with as_attachment=True.
+    - Every failure path returns a friendly message, never a 500.
+    """
+    order = get_object_or_404(Order, id=order_id)
+
+    # 1. AUTH — robust role handling (handles None, wrong casing, missing attr)
+    if not _can_download_order_file(request.user, order):
+        logger.warning(f"🚫 Unauthorized download attempt by {request.user} on Order #{order.id}")
         return HttpResponseForbidden('You do not have permission to download this file.')
+
+    # 2. MISSING FILE — friendly, no crash
     if not order.file:
-        messages.error(request, 'File not found.')
+        messages.error(request, 'No file is attached to this order.')
         return redirect('dashboard')
-    import mimetypes
-    content_type, _ = mimetypes.guess_type(order.file_name)
-    response = FileResponse(order.file.open('rb'), content_type=content_type or 'application/octet-stream')
-    response['Content-Disposition'] = f'attachment; filename="{order.file_name}"'
-    return response
+
+    # 3. GET URL exactly as the storage layer created it (source of truth)
+    try:
+        url = order.file.url
+    except Exception as e:
+        logger.error(f"Storage error fetching URL for Order #{order.id}: {e}")
+        messages.error(request, 'This file is temporarily unavailable. Please try again later.')
+        return redirect('dashboard')
+
+    # 4. CLOUDINARY → fast redirect (no streaming, so no 502 on Render)
+    if 'cloudinary.com' in url:
+        # Raw files (PDF/DOCX) already download as attachment by default.
+        # Only images/videos need the flag to stop browser previewing them.
+        if '/image/upload/' in url or '/video/upload/' in url:
+            url = url.replace('/upload/', '/upload/fl_attachment/', 1)
+        return redirect(url)
+
+    # 5. LOCAL STORAGE (development) → stream as attachment
+    try:
+        fh = order.file.open('rb')
+    except Exception as e:
+        logger.error(f"Could not open local file for Order #{order.id}: {e}")
+        messages.error(request, 'This file is temporarily unavailable.')
+        return redirect('dashboard')
+
+    filename = os.path.basename(order.file.name or f'order_{order.id}')
+    return FileResponse(fh, as_attachment=True, filename=filename)
 
 
 # ============================================================
@@ -390,9 +411,7 @@ def download_order_file_view(request, order_id):
 # ============================================================
 @login_required
 def payment_page_view(request, order_id):
-    if not str(order_id).isdigit():
-        return HttpResponseForbidden('Invalid order ID.')
-    order = get_object_or_404(Order.objects.select_related('station', 'delivery_zone'), id=int(order_id))
+    order = get_object_or_404(Order.objects.select_related('station', 'delivery_zone'), id=order_id)
     if order.client != request.user:
         return HttpResponseForbidden('You can only pay for your own orders.')
     if order.status != 'pending':
@@ -492,6 +511,19 @@ def home_view(request):
     return render(request, 'home.html', {
         'total_orders': total_orders,
         'total_stations': stations
+    })
+
+
+# ============================================================
+# LIVE BOARD VIEW (FIXED WITH ANNOUNCEMENT)
+# ============================================================
+@login_required
+def live_board_view(request):
+    # 🛠️ FIX: Pass the active announcement to the template so it actually shows up
+    active_announcement = Announcement.get_active()
+    
+    return render(request, 'orders/live_board.html', {
+        'announcement': active_announcement
     })
 
 

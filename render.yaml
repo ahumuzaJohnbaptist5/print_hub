@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: printhub
+    runtime: python
+    buildCommand: bash backend/build.sh
+    startCommand: cd backend && gunicorn core.wsgi:application
+    healthCheckPath: /health/
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.9"
+      - key: NODE_VERSION
+        value: "20.18.0"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "False"

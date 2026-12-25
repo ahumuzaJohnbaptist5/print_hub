@@ -1,0 +1,13 @@
+{
+  "name": "PrintHub",
+  "short_name": "PrintHub",
+  "description": "Campus printing: upload, pay with mobile money, collect.",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f5f1",
+  "theme_color": "#14161f",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
