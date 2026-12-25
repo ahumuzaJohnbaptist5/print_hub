@@ -6,7 +6,7 @@ import { useFetch, useTitle } from '../lib/hooks';
 import { useToast } from '../lib/store';
 
 const enc = encodeURIComponent;
-const KIND = { reset: 'Password reset', order: 'Order', other: 'Other' };
+const KIND = { reset: 'Password reset', order: 'Order', announce: 'Announcement', other: 'Other' };
 
 export default function AdminOutbox() {
   useTitle('Outbox');
@@ -27,8 +27,8 @@ export default function AdminOutbox() {
     try { await api.post(`/outbox/${id}/delete/`); refresh(); }
     catch (err) { toast.error(err.message); } finally { setBusy(0); }
   };
-  const copy = async (e) => {
-    try { await navigator.clipboard.writeText(e.body); toast.success('Message copied.'); }
+  const copy = async (e, what = 'body') => {
+    try { await navigator.clipboard.writeText(what === 'bcc' ? e.bcc.split(',').join(', ') : e.body); toast.success(what === 'bcc' ? 'Addresses copied.' : 'Message copied.'); }
     catch { toast.error('Could not copy.'); }
   };
   const open = (id) => setOpened({ ...opened, [id]: true });
@@ -59,10 +59,11 @@ export default function AdminOutbox() {
                     <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: '.5rem 0 0', font: 'inherit' }}>{e.body}</pre>
                   </details>
                   <div className="row">
-                    <a className="btn sm primary" href={`mailto:${e.to}?subject=${enc(e.subject)}&body=${enc(e.body)}`} onClick={() => open(e.id)}>Open in Gmail app</a>
+                    <a className="btn sm primary" href={e.bcc ? `mailto:?bcc=${enc(e.bcc)}&subject=${enc(e.subject)}&body=${enc(e.body)}` : `mailto:${e.to}?subject=${enc(e.subject)}&body=${enc(e.body)}`} onClick={() => open(e.id)}>Open in Gmail app</a>
                     <a className="btn sm ghost" target="_blank" rel="noopener noreferrer" onClick={() => open(e.id)}
-                      href={`https://mail.google.com/mail/?view=cm&fs=1&to=${enc(e.to)}&su=${enc(e.subject)}&body=${enc(e.body)}`}>Gmail on web</a>
-                    <Button size="sm" variant="ghost" onClick={() => copy(e)}>Copy</Button>
+                      href={`https://mail.google.com/mail/?view=cm&fs=1&${e.bcc ? `bcc=${enc(e.bcc)}` : `to=${enc(e.to)}`}&su=${enc(e.subject)}&body=${enc(e.body)}`}>Gmail on web</a>
+                    <Button size="sm" variant="ghost" onClick={() => copy(e)}>Copy message</Button>
+                    {e.bcc && <Button size="sm" variant="ghost" onClick={() => copy(e, 'bcc')}>Copy addresses</Button>}
                     <Button size="sm" variant={opened[e.id] ? 'primary' : 'ghost'} loading={busy === e.id} onClick={() => markSent(e.id)}>{opened[e.id] ? 'I sent it' : 'Mark sent'}</Button>
                     <Button size="sm" variant="ghost" onClick={() => remove(e.id)}>Delete</Button>
                   </div>

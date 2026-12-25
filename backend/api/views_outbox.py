@@ -14,6 +14,7 @@ def ser(e, full=True):
          'created_at': e.created_at, 'sent_at': e.sent_at}
     if full:
         d['body'] = e.body
+        d['bcc'] = e.bcc
     return d
 
 
@@ -37,8 +38,8 @@ def outbox_mark_sent(request, email_id):
     if not e:
         return Response({'detail': 'Not found.'}, status=404)
     # Keep who and when, but drop the message text (it may hold a password reset link).
-    e.status, e.sent_at, e.sent_by, e.body, e.html = 'sent', timezone.now(), request.user, '', ''
-    e.save(update_fields=['status', 'sent_at', 'sent_by', 'body', 'html'])
+    e.status, e.sent_at, e.sent_by, e.body, e.html, e.bcc = 'sent', timezone.now(), request.user, '', '', ''
+    e.save(update_fields=['status', 'sent_at', 'sent_by', 'body', 'html', 'bcc'])
     return Response(ser(e, full=False))
 
 

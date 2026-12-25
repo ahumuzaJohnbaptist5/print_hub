@@ -172,7 +172,8 @@ class OutboxEmail(models.Model):
     subject = models.CharField(max_length=200)
     body = models.TextField(blank=True)
     html = models.TextField(blank=True)
-    kind = models.CharField(max_length=10, default='other', db_index=True)   # reset, order, other
+    bcc = models.TextField(blank=True)          # announcement batches: many hidden recipients in one message
+    kind = models.CharField(max_length=10, default='other', db_index=True)   # reset, order, announce, other
     status = models.CharField(max_length=8, default='pending', db_index=True)   # pending, sent
     created_at = models.DateTimeField(auto_now_add=True)
     sent_at = models.DateTimeField(null=True, blank=True)

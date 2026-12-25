@@ -44,13 +44,22 @@ def resend_key():
 
 def provider():
     want = os.environ.get('EMAIL_PROVIDER', '').lower()
-    if want in ('brevo', 'resend'):
+    if want in ('brevo', 'resend', 'outbox'):
         return want
-    return 'brevo' if brevo_key() else 'resend'
+    if brevo_key():
+        return 'brevo'
+    if resend_key():
+        return 'resend'
+    if 'OutboxBackend' in str(getattr(settings, 'EMAIL_BACKEND', '')):
+        return 'outbox'          # no email service: announcements wait in the Outbox to be sent by hand
+    return 'resend'
 
 
 def api_key():
-    return brevo_key() if provider() == 'brevo' else resend_key()
+    p = provider()
+    if p == 'outbox':
+        return 'outbox'
+    return brevo_key() if p == 'brevo' else resend_key()
 
 
 def from_address():
@@ -90,6 +99,16 @@ def audience_qs(audience):
     elif audience == 'agents':
         qs = qs.filter(role='agent')
     return qs
+
+
+def audience_emails(audience):
+    seen, unique = set(), []
+    for e in audience_qs(audience).order_by('pk').values_list('email', flat=True):
+        key = e.strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(e.strip())
+    return unique
 
 
 def unsubscribe_url(user):
@@ -217,6 +236,33 @@ def email_status(request):
     })
 
 
+MANUAL_BATCH = 40
+MANUAL_FOOTER = '\n\n--\nPrintHub. Reply STOP if you do not want these emails.'
+
+
+def queue_manual(request, subject, body, audience, test):
+    """No email service: put the announcement in the Outbox (in Bcc batches) for an admin to send by hand."""
+    from .models import OutboxEmail
+    if test:
+        me = request.user
+        if not me.email:
+            return Response({'detail': 'Add an email address to your profile first.'}, status=400)
+        OutboxEmail.objects.create(to=me.email, subject=subject, kind='announce',
+                                   body=body.replace('{name}', me.first_name or me.username) + MANUAL_FOOTER)
+        return Response({'ok': True, 'to': me.email, 'queued': True})
+    emails = audience_emails(audience)
+    if not emails:
+        return Response({'detail': 'Nobody to send to in that group.'}, status=400)
+    batches = [emails[i:i + MANUAL_BATCH] for i in range(0, len(emails), MANUAL_BATCH)]
+    for n, b in enumerate(batches, 1):
+        OutboxEmail.objects.create(to=f'{len(b)} people (batch {n} of {len(batches)})', subject=subject, kind='announce',
+                                   body=body.replace('{name}', 'there') + MANUAL_FOOTER, bcc=','.join(b))
+    c = BulkEmail.objects.create(sender=request.user, subject=subject, body=body, audience=audience, total=len(emails),
+                                 sent=len(emails), status='done', note=f'Waiting in the Outbox: {len(batches)} {"batch" if len(batches) == 1 else "batches"} to send by hand.')
+    audit(request.user, 'email.queue', f'campaign {c.id}', f'{audience}: {len(emails)} people in {len(batches)} batches')
+    return Response(ser(c), status=201)
+
+
 @api_view(['POST'])
 @permission_classes([IsAdminRole])
 def email_send(request):
@@ -232,6 +278,9 @@ def email_send(request):
         return Response({'detail': 'Choose who should get this email.', 'field': 'audience'}, status=400)
     if not api_key():
         return Response({'detail': 'Email is not set up yet. Add BREVO_API_KEY (or RESEND_API_KEY) in Render, then try again.'}, status=400)
+
+    if provider() == 'outbox':
+        return queue_manual(request, subject, body, audience, bool(d.get('test')))
 
     if d.get('test'):
         me = request.user
@@ -264,13 +313,7 @@ def email_recipients(request):
     audience = request.query_params.get('audience') or 'all'
     if audience not in AUDIENCES:
         return Response({'detail': 'Choose who should get this email.'}, status=400)
-    emails = list(audience_qs(audience).order_by('pk').values_list('email', flat=True))
-    seen, unique = set(), []
-    for e in emails:
-        key = e.strip().lower()
-        if key and key not in seen:
-            seen.add(key)
-            unique.append(e.strip())
+    unique = audience_emails(audience)
     audit(request.user, 'email.manual', f'{audience}', f'{len(unique)} addresses copied')
     return Response({'count': len(unique), 'emails': unique})
 

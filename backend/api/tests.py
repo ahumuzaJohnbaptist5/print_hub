@@ -840,3 +840,24 @@ class OutboxTests(BaseCase):
         self.assertEqual((e.status, e.body), ('sent', ''))       # the link is wiped once sent
         self.as_user(self.client_user)
         self.assertEqual(self.client.get('/api/v1/outbox/').status_code, 403)
+
+
+class ManualAnnouncementTests(BaseCase):
+    def test_announcement_waits_in_outbox_in_batches(self):
+        import os
+        from api.models import BulkEmail, OutboxEmail
+        os.environ['EMAIL_PROVIDER'] = 'outbox'
+        self.addCleanup(lambda: os.environ.pop('EMAIL_PROVIDER', None))
+        for n in range(42):
+            User.objects.create_user(f'u{n}', f'u{n}@example.com', 'secret-pass-1', role='client')
+        self.as_user(self.admin)
+        self.assertTrue(self.client.get('/api/v1/email/status/').json()['configured'])
+        r = self.client.post('/api/v1/email/send/', {'subject': 'News', 'body': 'Hi {name}, we are open.', 'audience': 'all'}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        rows = list(OutboxEmail.objects.filter(kind='announce').order_by('id'))
+        self.assertEqual([len(x.bcc.split(',')) for x in rows], [40, 5])
+        self.assertIn('Hi there', rows[0].body)
+        self.assertEqual(BulkEmail.objects.get().status, 'done')
+        r = self.client.post('/api/v1/email/send/', {'subject': 'News', 'body': 'Hello {name}, test', 'audience': 'all', 'test': True}, format='json')
+        self.assertEqual((r.status_code, r.json().get('queued')), (200, True))
+        self.assertEqual(OutboxEmail.objects.filter(to='boss@example.com').count(), 1)
