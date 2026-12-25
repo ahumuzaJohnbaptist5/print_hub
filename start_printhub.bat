@@ -1,17 +1,13 @@
 @echo off
 title PrintHub Starter
+rem Run this from the project root (the folder that contains backend and frontend).
+set ROOT=%~dp0
 
-echo ==========================================
-echo Starting PrintHub Servers...
-echo ==========================================
+echo Starting Django API on http://localhost:8000 ...
+start "PrintHub Backend" cmd /k "cd /d "%ROOT%backend" && (if exist venv\Scripts\activate call venv\Scripts\activate) && python manage.py runserver"
 
-echo 1. Starting Django Backend...
-start "PrintHub Backend" cmd /k "cd /d "C:\Users\AHUMUZA JOHN BAPTIST\Desktop\printlink\backend" && venv\Scripts\activate && python manage.py runserver"
+echo Starting React dev server on http://localhost:5173 ...
+start "PrintHub Frontend" cmd /k "cd /d "%ROOT%frontend" && npm install && npm run dev"
 
-echo 2. Starting React Frontend...
-start "PrintHub Frontend" cmd /k "cd /d "C:\Users\AHUMUZA JOHN BAPTIST\Desktop\printlink\frontend" && npm run dev"
-
-echo.
-echo Both servers are launching in new windows!
-echo You can close this window.
+echo Open http://localhost:5173 once both windows finish starting.
 timeout /t 5

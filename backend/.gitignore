@@ -30,3 +30,5 @@ staticfiles/
 # OS
 .DS_Store
 Thumbs.db
+# Push keys
+vapid/

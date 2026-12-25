@@ -1,0 +1,21 @@
+import { Component } from 'react';
+
+/** Stops one broken screen from blanking the whole app, and shows what went wrong. */
+export default class ErrorBoundary extends Component {
+  state = { error: null };
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error, info) { console.error('Screen crashed:', error, info?.componentStack); }
+  componentDidUpdate(prev) { if (this.state.error && prev.resetKey !== this.props.resetKey) this.setState({ error: null }); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="wrap page">
+        <div className="alert error" role="alert">
+          <strong>This screen hit a problem.</strong>
+          <p style={{ margin: '.4rem 0', overflowWrap: 'anywhere' }}>{String(this.state.error?.message || this.state.error)}</p>
+          <button className="btn primary" onClick={() => window.location.reload()}>Reload</button>
+        </div>
+      </div>
+    );
+  }
+}

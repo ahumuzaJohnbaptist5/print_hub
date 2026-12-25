@@ -1,13 +1,16 @@
 services:
   - type: web
     name: printhub
-    env: python
-    rootDir: backend
-    buildCommand: |
-      pip install -r requirements.txt
-      python manage.py migrate --noinput
-      python manage.py collectstatic --noinput
-    startCommand: gunicorn core.wsgi:application
+    runtime: python
+    buildCommand: bash backend/build.sh
+    startCommand: cd backend && gunicorn core.wsgi:application
+    healthCheckPath: /health/
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.9"
+      - key: NODE_VERSION
+        value: "20.18.0"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "False"

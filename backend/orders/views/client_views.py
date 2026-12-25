@@ -23,6 +23,7 @@ from django.utils.html import strip_tags
 from stations.models import Station
 from orders.models import Order, DeliveryZone, Announcement
 from orders.utils import apply_order_status_change
+from api.utils import billable_pages
 from .helpers import (
     _user_role, _can_view_order, validate_upload_file,
     _build_order_queryset, _order_summary_counts,
@@ -178,14 +179,15 @@ def upload_view(request):
                             'stations': stations, 'delivery_zones': delivery_zones, 'upload_error': upload_error,
                         })
                 
-                file_calculated_price = '0'
-                if calculated_price and calculated_price != '0':
-                    try:
-                        js_price = Decimal(str(calculated_price)) / len(files)
-                        if js_price > 0:
-                            file_calculated_price = str(js_price)
-                    except Exception:
-                        pass
+                file_pages = pages_per_file
+                if order_type != 'passport':
+                    file_pages = billable_pages(current_file, total_page_count_int, len(files))
+                    if file_pages is None:
+                        raise ValueError(f'Could not count the pages in {current_file.name}.')
+                    if order_type == 'scanned':
+                        file_pages = max(file_pages, copies_int)
+                elif not current_file.name.lower().endswith(('.png', '.jpg', '.jpeg')):
+                    raise ValueError('Passport orders need a photo (PNG or JPG).')
 
                 file_notes = f"{notes}\n(File {idx+1} of {len(files)})" if len(files) > 1 else notes
 
@@ -194,7 +196,7 @@ def upload_view(request):
                     station=station,
                     file=current_file,
                     file_name=current_file.name if hasattr(current_file, 'name') else f'file_{idx+1}',
-                    page_count=pages_per_file,
+                    page_count=file_pages,
                     is_color=is_color,
                     is_double_sided=is_double_sided,
                     binding=binding,
@@ -207,12 +209,6 @@ def upload_view(request):
                     copies=copies_int,
                 )
                 
-                if file_calculated_price != '0':
-                    try:
-                        order.total_price = Decimal(file_calculated_price)
-                    except Exception:
-                        pass
-                        
                 order.save()
                 created_orders.append(order)
                 logger.info(f"✅ ORDER SAVED: order #{order.id}, file={order.file_name}")

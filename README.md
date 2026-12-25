@@ -1,80 +1,62 @@
-# 🖨️ PrintHub - Kabale University Printing Service
+# PrintHub
 
-> Upload documents, pay with MTN/Airtel mobile money, and pick up prints at campus stations.
+Online printing service for Kabale University: upload, price, pay with mobile money, track, collect.
 
-[![Django CI](https://github.com/ahumuzaJohnbaptist5/print_hub/actions/workflows/django-ci.yml/badge.svg)](https://github.com/ahumuzaJohnbaptist5/print_hub/actions/workflows/django-ci.yml)
-[![Frontend CI](https://github.com/ahumuzaJohnbaptist5/print_hub/actions/workflows/frontend-ci.yml/badge.svg)](https://github.com/ahumuzaJohnbaptist5/print_hub/actions/workflows/frontend-ci.yml)
-[![Python Version](https://img.shields.io/badge/python-3.12-blue.svg)](https://python.org)
-[![Django Version](https://img.shields.io/badge/django-5.1-green.svg)](https://djangoproject.com)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+**Django + DRF backend** (`backend/`) serving a JSON API at `/api/v1/`, and a **React + Vite frontend** (`frontend/`) that Django serves in production.
 
-## ✨ Features
+## Layout
 
-### 🎯 Core Features
-- **Document Upload** - PDF, DOCX, PPTX, TXT, images supported
-- **Auto Page Detection** - Intelligent page count detection
-- **Live Price Calculator** - Real-time pricing with color/double-sided options
-- **Multiple Order Types** - Documents, Passport Photos, Scanned Documents
-- **Passport Photo Studio** - Live camera capture with background replacement
-- **Scanner Mode** - Document scanning with enhancement
+| Path | What it is |
+| --- | --- |
+| `backend/api/` | The JSON API (token auth). All business rules live in the existing apps and models; the API calls them. |
+| `backend/assistant/` | The chatbot API at `/api/assistant/`. |
+| `frontend/` | React app (Vite). Built to `frontend/dist`, served by Django and WhiteNoise. |
+| `/classic/` | The original server-rendered site, kept working. |
+| `/django-admin/` | Django admin (moved from `/admin/`). |
 
-### 💳 Payment System
-- **MTN Mobile Money** - Copy & Pay with transaction verification
-- **Airtel Money** - Full Airtel support
-- **Admin Approval Workflow** - Manual verification for security
-- **Transaction ID Extraction** - Auto-extract from SMS
-- **Payment History** - Full transaction history
-- **Saved Payment Methods** - Reuse saved numbers
-
-### 🤖 WhatsApp Bot
-- **Order Creation** - Place orders via chat
-- **Order Tracking** - Real-time status updates
-- **Admin Commands** - Revenue, active orders, approvals
-- **Agent Commands** - Earnings, station orders, status updates
-- **Group Support** - Advert broadcasts to groups
-- **File Uploads** - Send documents via WhatsApp
-
-### 📊 Admin Dashboard
-- **Order Management** - Full CRUD with bulk actions
-- **Agent Management** - Assign stations to agents
-- **Financial Dashboard** - Revenue, costs, profit analytics
-- **Paper Inventory** - Track stock levels with alerts
-- **Commission Management** - Configure agent commissions
-- **Discount Codes** - Create and manage promotions
-
-### 📱 User Features
-- **Order Tracking** - Real-time status with timeline
-- **Receipts** - Printable, shareable PDF receipts
-- **Push Notifications** - Real-time order updates
-- **Dark/Light Theme** - User preference saved
-- **PWA Support** - Install as mobile app
-- **Live Board** - Full-screen order display
-
-## 🚀 Quick Start
-
-### Local Development
+## Run locally
 
 ```bash
-# 1. Clone the repository
-git clone https://github.com/ahumuzaJohnbaptist5/print_hub.git
-cd print_hub/backend
-
-# 2. Create and activate virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# 3. Install dependencies
+# 1. API
+cd backend
+python -m venv venv && source venv/bin/activate      # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-
-# 4. Create .env file
-cp .env.example .env
-# Edit .env with your settings
-
-# 5. Run migrations
+cp ../.env.example .env                               # then edit
 python manage.py migrate
-
-# 6. Create superuser
 python manage.py createsuperuser
+python manage.py runserver                            # http://localhost:8000
 
-# 7. Run development server
-python manage.py runserver
+# 2. Frontend (second terminal)
+cd frontend
+npm install
+npm run dev                                           # http://localhost:5173 (proxies /api to :8000)
+```
+
+Windows: run `start_printhub.bat` from the project root.
+
+## Test and build
+
+```bash
+cd backend && python manage.py test api      # API tests
+cd frontend && npm run build                 # production bundle -> frontend/dist
+```
+
+## Deploy (Render)
+
+`render.yaml` runs `backend/build.sh`: it builds the React app, collects static files and migrates. Set the environment variables listed in `.env.example` (at least `SECRET_KEY`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `DATABASE_URL`). Security cookies, HTTPS redirect and HSTS switch on automatically when `DEBUG=False`.
+
+## Roles
+
+- **Client**: upload files, get a live price, pay, track, request documents, refer friends.
+- **Agent**: sees orders for their station, moves them through printing, ready and collected, and earns commission.
+- **Admin**: everything, plus payment approval, finance, stock, discount codes, stations, delivery zones, users, pause and announcements.
+
+## Behaviour notes
+
+- Prices are always calculated on the server; the browser's figure is only a preview.
+- A pending payment with no transaction ID expires after `PAYMENT_EXPIRY_MINUTES` (default 30). One with a transaction ID waits for an admin.
+- Public tracking shows only status and timeline.
+- Transaction IDs must be unique.
+- `/api/v1/finance/export/` is admin only.
+
+See `PROGRESS.md` for the full list of preserved rules and deliberate fixes, and `SECURITY.md` for security notes.

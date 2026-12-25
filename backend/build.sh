@@ -1,15 +1,13 @@
-#!/bin/bash
-# build.sh
+#!/usr/bin/env bash
+# Build everything: React frontend first, then Django static files and migrations.
+set -o errexit
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-echo "🚀 Building PrintHub for Render..."
+cd "$ROOT/frontend"
+npm install --no-audit --no-fund
+npm run build
 
-# Install dependencies
+cd "$ROOT/backend"
 pip install -r requirements.txt
-
-# Run migrations
-python manage.py migrate --noinput
-
-# Collect static files
 python manage.py collectstatic --noinput
-
-echo "✅ Build complete!"
+python manage.py migrate --noinput

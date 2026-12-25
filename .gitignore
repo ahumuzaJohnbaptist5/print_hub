@@ -36,4 +36,18 @@ Thumbs.db
 
 # Node (if you still have frontend folder)
 node_modules/
+frontend/dist/.env
+*.env
+venv/
+__pycache__/
+*.pyc
+db.sqlite3
+media/
+print_files/
+staticfiles/
+backend/vapid/
+node_modules/
 frontend/dist/
+whatsapp-gateway/node_modules/
+whatsapp-gateway/auth*/
+*.log

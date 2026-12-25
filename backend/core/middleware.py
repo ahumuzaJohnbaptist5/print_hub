@@ -41,6 +41,9 @@ class GlobalRateLimitMiddleware(MiddlewareMixin):
     # ⭐ UPDATED: Different rate limits for different path patterns
     # Format: (regex pattern, rate, bucket_name)
     PATH_RATES = [
+        # JSON API used by the React app (polling for notifications / live board)
+        (r'^/api/v1/', '300/1m', 'api_v1'),
+
         # API endpoints - generous for Live Board and chat
         (r'^/api/', '120/1m', 'api'),           # ⭐ UPDATED: 120 from 100
         (r'^/api/assistant/', '120/1m', 'assistant'), # ⭐ NEW: Chatbot endpoint
@@ -223,6 +226,13 @@ class GlobalRateLimitMiddleware(MiddlewareMixin):
 
         if user is not None and user.is_authenticated:
             return f'user_{user.pk}'
+
+        # Token-authenticated API clients (the React app): this middleware runs before DRF
+        # resolves the token, so key on a hash of the token instead of the shared campus IP.
+        auth = request.META.get('HTTP_AUTHORIZATION', '')
+        if auth.startswith('Token ') and len(auth) > 10:
+            import hashlib
+            return 'token_' + hashlib.sha1(auth[6:].encode()).hexdigest()[:16]
 
         ip = self.get_client_ip(request)
         return f'ip_{ip}'

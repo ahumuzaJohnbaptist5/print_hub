@@ -268,6 +268,14 @@ class AssistantChatView(APIView):
                 suggestions=["Help", "My orders", "Pricing"]
             )
 
+        try:
+            from api.assistant_v2 import smart_reply
+            smart = smart_reply(user, message)
+        except Exception:
+            smart = None
+        if smart:
+            return format_response(smart['text'], suggestions=smart['suggestions'], data=smart['data'])
+
         text_lower = message.lower()
         parts = message.split()
         command = parts[0].lower() if parts else ""
@@ -786,7 +794,7 @@ class AssistantChatView(APIView):
 
     def _handle_stations(self):
         """Show station locations."""
-        stations = Station.objects.filter(is_active=True)
+        stations = Station.objects.all()
 
         if not stations.exists():
             return format_response(
@@ -1036,7 +1044,7 @@ class AssistantChatView(APIView):
             msg += f"Estimated Total: {summary['total']:,.0f} UGX\n\n"
         msg += "Next: Choose station or 'Confirm' to place order."
         
-        stations = Station.objects.filter(is_active=True)
+        stations = Station.objects.all()
         suggestions = ["Confirm"]
         if stations.exists():
             for s in stations[:2]:
@@ -1068,7 +1076,7 @@ class AssistantChatView(APIView):
         else:
             msg += "Choose a station or 'Confirm' to place order."
         
-        stations = Station.objects.filter(is_active=True)
+        stations = Station.objects.all()
         suggestions = ["Confirm"]
         if stations.exists():
             for s in stations[:2]:
@@ -1116,6 +1124,15 @@ class AssistantChatView(APIView):
                 suggestions=["Upload file"]
             )
         
+        # Price from the file itself, not from the page number typed in chat
+        from api.utils import billable_pages
+        pages = billable_pages(draft.file, draft.page_count)
+        draft.file.seek(0)
+        if pages is None:
+            return format_response("I could not count the pages in your file. Please upload a new PDF.",
+                                   suggestions=["Upload file"])
+        draft.page_count = pages
+
         summary = get_draft_summary(draft)
         
         try:

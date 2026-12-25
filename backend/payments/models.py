@@ -217,7 +217,8 @@ class Payment(models.Model):
     
     def mark_as_expired(self):
         """Mark payment as expired if not completed within timeframe."""
-        if self.status == 'pending':
+        # A student who sent a transaction ID may have paid: an admin must approve or reject it.
+        if self.status == 'pending' and not (self.transaction_id or '').strip():
             self.status = 'expired'
             self.status_reason = 'Payment not completed within required timeframe'
             self.save()

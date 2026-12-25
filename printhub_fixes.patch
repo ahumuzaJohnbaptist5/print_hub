@@ -1,0 +1,365 @@
+diff -ruN a/README.md b/README.md
+--- a/README.md	2026-12-21 09:07:08.864889700 +0000
++++ b/README.md	2026-12-21 09:07:08.877621326 +0000
+@@ -54,7 +54,7 @@
+ ## Behaviour notes
+ 
+ - Prices are always calculated on the server; the browser's figure is only a preview.
+-- A payment that is not approved within `PAYMENT_EXPIRY_MINUTES` (default 30) is expired and its order is cancelled.
++- A pending payment with no transaction ID expires after `PAYMENT_EXPIRY_MINUTES` (default 30). One with a transaction ID waits for an admin.
+ - Public tracking shows only status and timeline.
+ - Transaction IDs must be unique.
+ - `/api/v1/finance/export/` is admin only.
+diff -ruN a/backend/api/management/commands/purge_files.py b/backend/api/management/commands/purge_files.py
+--- a/backend/api/management/commands/purge_files.py	1970-01-01 00:00:00.000000000 +0000
++++ b/backend/api/management/commands/purge_files.py	2026-12-21 09:07:08.875429994 +0000
+@@ -0,0 +1,44 @@
++"""Delete uploaded files of orders collected or cancelled more than N days ago.
++
++    python manage.py purge_files --days 14 --dry-run
++"""
++from datetime import timedelta
++
++from django.core.management.base import BaseCommand, CommandError
++from django.db.models import Q
++from django.utils import timezone
++
++from api.models import ClassLink
++from orders.models import Order
++
++
++class Command(BaseCommand):
++    help = 'Delete old uploaded print files (order records are kept).'
++
++    def add_arguments(self, parser):
++        parser.add_argument('--days', type=int, default=14)
++        parser.add_argument('--dry-run', action='store_true')
++
++    def handle(self, *args, days, dry_run, **options):
++        if days < 1:
++            raise CommandError('--days must be at least 1')
++        cutoff = timezone.now() - timedelta(days=days)
++        finished = (Q(status='collected', collected_at__lt=cutoff) |
++                    Q(status='cancelled', cancelled_at__lt=cutoff))
++        old = Order.objects.filter(finished).exclude(file='')
++        shared = ClassLink.objects.filter(is_active=True).values('source_order_id')
++        count = 0
++        for order in old.exclude(pk__in=shared):
++            name = order.file.name
++            # keep the file if an order that is not old enough still uses it
++            if Order.objects.filter(file=name).exclude(pk__in=old.values('pk')).exists():
++                continue
++            if not dry_run:
++                try:
++                    order.file.storage.delete(name)
++                except Exception as exc:
++                    self.stderr.write(f'Order #{order.pk}: {exc}')
++                    continue
++                Order.objects.filter(pk=order.pk).update(file='')
++            count += 1
++        self.stdout.write(f"{'Would delete' if dry_run else 'Deleted'} {count} file(s).")
+diff -ruN a/backend/api/services.py b/backend/api/services.py
+--- a/backend/api/services.py	2026-12-21 09:07:08.867776541 +0000
++++ b/backend/api/services.py	2026-12-21 09:07:08.875015405 +0000
+@@ -27,6 +27,7 @@
+     delivery_type: str = 'pickup'
+     delivery_zone: object = None
+     file_count: int = 1
++    file_pages: list = None   # server-counted pages for each file
+ 
+ 
+ def normalize_options(order_type='document', page_count=1, copies=1, is_color=False, is_double_sided=False,
+@@ -101,21 +102,22 @@
+ def build_quote(opts, discount_code='', user=None, use_referral=False):
+     """Compute a full price breakdown for ``opts.file_count`` identical files."""
+     n = opts.file_count
+-    pages_per_file = max(1, opts.page_count // n)
++    pages = opts.file_pages or [max(1, opts.page_count // n)] * n
+     fee = opts.delivery_zone.delivery_fee if (opts.delivery_zone and opts.delivery_type == 'delivery') else 0
+ 
+-    lines = []
+-    for i in range(n):
+-        total, eff_pages, per_unit = Order.compute_price(
+-            pages_per_file, opts.is_color, opts.is_double_sided, opts.binding,
++    lines, eff_total, per_unit = [], 0, 0
++    for i, file_page_count in enumerate(pages):
++        total, _, _ = Order.compute_price(
++            file_page_count, opts.is_color, opts.is_double_sided, opts.binding,
+             fee if i == 0 else 0,           # delivery fee is charged once, on the first order
+             opts.order_type, opts.paper_size, opts.copies,
+         )
++        _, eff_pages, per_unit = Order.compute_price(
++            file_page_count, opts.is_color, opts.is_double_sided, opts.binding, 0,
++            opts.order_type, opts.paper_size, opts.copies)
+         lines.append(Decimal(str(total)))
++        eff_total += eff_pages
+     subtotal = sum(lines, Decimal('0'))
+-    _, eff_pages, per_unit = Order.compute_price(
+-        pages_per_file, opts.is_color, opts.is_double_sided, opts.binding, 0,
+-        opts.order_type, opts.paper_size, opts.copies)
+ 
+     binding_cost = Order.SPIRAL_BINDING_FEE * n if (opts.binding == 'spiral' and opts.order_type != 'passport') else 0
+     printing_cost = subtotal - fee - binding_cost
+@@ -131,8 +133,9 @@
+     total = max(after_code - referral_discount, Decimal('1'))   # never 0: Order.save() would re-price a 0 order
+     return {
+         'file_count': n,
+-        'pages_per_file': pages_per_file,
+-        'effective_pages': eff_pages * n,
++        'pages_per_file': pages[0],
++        'file_pages': list(pages),
++        'effective_pages': eff_total,
+         'price_per_unit': per_unit,
+         'unit_label': 'copy' if opts.order_type == 'passport' else 'page',
+         'copies': opts.copies,
+diff -ruN a/backend/api/test_fixes.py b/backend/api/test_fixes.py
+--- a/backend/api/test_fixes.py	1970-01-01 00:00:00.000000000 +0000
++++ b/backend/api/test_fixes.py	2026-12-21 09:07:08.875493531 +0000
+@@ -0,0 +1,40 @@
++from io import BytesIO
++
++from django.core.files.uploadedfile import SimpleUploadedFile
++from pypdf import PdfWriter
++
++from orders.models import Order
++from payments.models import Payment
++from .tests import BaseCase
++
++
++def pdf(pages, name='notes.pdf'):
++    w, out = PdfWriter(), BytesIO()
++    for _ in range(pages):
++        w.add_blank_page(width=595, height=842)
++    w.write(out)
++    return SimpleUploadedFile(name, out.getvalue(), content_type='application/pdf')
++
++
++class FixTests(BaseCase):
++    def upload(self, files):
++        self.as_user(self.client_user)
++        return self.client.post('/api/v1/orders/', {'files': files, 'page_count': 1}, format='multipart')
++
++    def test_browser_page_count_is_ignored(self):
++        r = self.upload([pdf(10)])
++        self.assertEqual(r.status_code, 201, r.content)
++        self.assertEqual(r.json()['total'], 2000)
++
++    def test_each_file_keeps_its_own_pages(self):
++        r = self.upload([pdf(2, 'a.pdf'), pdf(8, 'b.pdf')])
++        self.assertEqual(r.status_code, 201, r.content)
++        self.assertEqual(sorted(Order.objects.values_list('page_count', flat=True)), [2, 8])
++
++    def test_submitted_payment_does_not_expire(self):
++        order = self.make_order()
++        p = Payment.objects.create(order=order, user=self.client_user, amount=2000, payment_method='mtn',
++                                   transaction_id='ABC123', status='pending')
++        self.assertFalse(p.mark_as_expired())
++        order.refresh_from_db()
++        self.assertEqual(order.status, 'pending')
+diff -ruN a/backend/api/tests.py b/backend/api/tests.py
+--- a/backend/api/tests.py	2026-12-21 09:07:08.867880383 +0000
++++ b/backend/api/tests.py	2026-12-21 09:07:19.610508198 +0000
+@@ -141,7 +141,7 @@
+         o = r.json()['orders'][0]
+         self.assertEqual((o['order_type'], o['copies'], o['total_price']), ('passport', 6, 6000))
+ 
+-    def test_multi_file_splits_pages_and_charges_delivery_once(self):
++    def test_multi_file_counts_pages_and_charges_delivery_once(self):
+         from orders.models import DeliveryZone
+         zone = DeliveryZone.objects.create(name='Town', delivery_fee=1500)
+         self.as_user(self.client_user)
+@@ -150,7 +150,7 @@
+                                                   'delivery_zone': zone.id, 'station': self.station.id}, format='multipart')
+         self.assertEqual(r.status_code, 201, r.content)
+         self.assertEqual(r.json()['count'], 2)
+-        self.assertEqual(r.json()['total'], 10 * 200 + 1500)
++        self.assertEqual(r.json()['total'], 2 * 200 + 1500)
+ 
+     def test_cancel_rules(self):
+         o = self.make_order()
+diff -ruN a/backend/api/utils.py b/backend/api/utils.py
+--- a/backend/api/utils.py	2026-12-21 09:07:08.867928286 +0000
++++ b/backend/api/utils.py	2026-12-21 09:07:08.875212933 +0000
+@@ -207,6 +207,22 @@
+     return 1, 'fallback'
+ 
+ 
++def billable_pages(file, declared=None, file_count=1):
++    """Pages to charge for one uploaded file, counted on the server. None = unreadable PDF.
++
++    PDF, PPTX and images are counted exactly. DOCX, DOC and TXT counts are estimates, so for a
++    single file a HIGHER number from the client is accepted, never a lower one.
++    """
++    pages, method = detect_page_count(file)
++    if method in ('pdf', 'pptx', 'image'):
++        return pages
++    if method == 'fallback' and file.name.lower().endswith('.pdf'):
++        return None
++    if file_count == 1:
++        return max(pages, declared or 0)
++    return pages
++
++
+ # ------------------------------------------------------------------ serialisers
+ 
+ 
+diff -ruN a/backend/api/views_orders.py b/backend/api/views_orders.py
+--- a/backend/api/views_orders.py	2026-12-21 09:07:08.867493332 +0000
++++ b/backend/api/views_orders.py	2026-12-21 09:07:08.874932847 +0000
+@@ -23,7 +23,7 @@
+ from .services import (LOYALTY_REWARD_CAP, available_referral_bonus, loyalty_status, build_quote, lookup_discount, normalize_options, public_quote,
+                        split_total)
+ from .throttles import UploadThrottle
+-from .utils import (PAID_STATUSES, as_bool, as_decimal, as_int, can_view_order, clean_text, detect_page_count,
++from .utils import (PAID_STATUSES, billable_pages, as_bool, as_decimal, as_int, can_view_order, clean_text, detect_page_count,
+                     paginated, serialize_order, validate_upload_file)
+ 
+ logger = logging.getLogger(__name__)
+@@ -113,6 +113,23 @@
+     if opts.delivery_type == 'delivery' and not opts.delivery_zone:
+         return Response({'detail': 'Please choose a delivery zone.', 'field': 'delivery_zone'}, status=400)
+ 
++    # Never price from the browser's page count: count each file here.
++    if opts.order_type == 'passport':
++        if any(not f.name.lower().endswith(('.png', '.jpg', '.jpeg')) for f in files):
++            return Response({'detail': 'Passport orders need a photo (PNG or JPG).'}, status=400)
++    else:
++        counted = []
++        for f in files:
++            pages = billable_pages(f, as_int(d.get('page_count')), len(files))
++            if pages is None:
++                return Response({'detail': f'Could not count the pages in {f.name}. '
++                                           'Remove any password or re-save it as a new PDF.'}, status=400)
++            if opts.order_type == 'scanned':
++                pages = max(pages, opts.copies)   # same rule as normalize_options
++            counted.append(pages)
++        opts.file_pages = counted
++        opts.page_count = sum(counted)
++
+     discount_code = clean_text(d.get('discount_code'), 50)
+     q = build_quote(opts, discount_code, user=user)
+     if discount_code and q['code_error']:
+@@ -146,7 +163,7 @@
+                     station=station,
+                     file=f,
+                     file_name=getattr(f, 'name', f'file_{idx + 1}')[:255],
+-                    page_count=q['pages_per_file'],
++                    page_count=q['file_pages'][idx],
+                     is_color=opts.is_color,
+                     is_double_sided=opts.is_double_sided,
+                     binding=opts.binding,
+diff -ruN a/backend/assistant/views.py b/backend/assistant/views.py
+--- a/backend/assistant/views.py	2026-12-21 09:07:08.869445039 +0000
++++ b/backend/assistant/views.py	2026-12-21 09:07:08.876623106 +0000
+@@ -1124,6 +1124,15 @@
+                 suggestions=["Upload file"]
+             )
+         
++        # Price from the file itself, not from the page number typed in chat
++        from api.utils import billable_pages
++        pages = billable_pages(draft.file, draft.page_count)
++        draft.file.seek(0)
++        if pages is None:
++            return format_response("I could not count the pages in your file. Please upload a new PDF.",
++                                   suggestions=["Upload file"])
++        draft.page_count = pages
++
+         summary = get_draft_summary(draft)
+         
+         try:
+diff -ruN a/backend/core/settings.py b/backend/core/settings.py
+--- a/backend/core/settings.py	2026-12-21 09:07:08.870145898 +0000
++++ b/backend/core/settings.py	2026-12-21 09:07:08.877216859 +0000
+@@ -184,7 +184,7 @@
+ 
+ if not DEBUG and CLOUDINARY_STORAGE['CLOUD_NAME']:
+     STORAGES = {
+-        "default": {"BACKEND": "cloudinary_storage.storage.MediaCloudinaryStorage"},
++        "default": {"BACKEND": "core.storage.DocumentCloudinaryStorage"},
+         "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+     }
+ else:
+diff -ruN a/backend/core/storage.py b/backend/core/storage.py
+--- a/backend/core/storage.py	1970-01-01 00:00:00.000000000 +0000
++++ b/backend/core/storage.py	2026-12-21 09:07:08.877458693 +0000
+@@ -0,0 +1,10 @@
++"""Cloudinary storage that sends office and text files as 'raw' instead of 'image'."""
++from cloudinary_storage.storage import MediaCloudinaryStorage
++
++RAW_EXTENSIONS = ('.doc', '.docx', '.pptx', '.txt')
++
++
++class DocumentCloudinaryStorage(MediaCloudinaryStorage):
++    # PDFs and pictures stay as 'image', so links to files already uploaded keep working.
++    def _get_resource_type(self, name):
++        return 'raw' if name.lower().endswith(RAW_EXTENSIONS) else 'image'
+diff -ruN a/backend/orders/views/client_views.py b/backend/orders/views/client_views.py
+--- a/backend/orders/views/client_views.py	2026-12-21 09:07:08.866782369 +0000
++++ b/backend/orders/views/client_views.py	2026-12-21 09:07:08.873985449 +0000
+@@ -23,6 +23,7 @@
+ from stations.models import Station
+ from orders.models import Order, DeliveryZone, Announcement
+ from orders.utils import apply_order_status_change
++from api.utils import billable_pages
+ from .helpers import (
+     _user_role, _can_view_order, validate_upload_file,
+     _build_order_queryset, _order_summary_counts,
+@@ -178,14 +179,15 @@
+                             'stations': stations, 'delivery_zones': delivery_zones, 'upload_error': upload_error,
+                         })
+                 
+-                file_calculated_price = '0'
+-                if calculated_price and calculated_price != '0':
+-                    try:
+-                        js_price = Decimal(str(calculated_price)) / len(files)
+-                        if js_price > 0:
+-                            file_calculated_price = str(js_price)
+-                    except Exception:
+-                        pass
++                file_pages = pages_per_file
++                if order_type != 'passport':
++                    file_pages = billable_pages(current_file, total_page_count_int, len(files))
++                    if file_pages is None:
++                        raise ValueError(f'Could not count the pages in {current_file.name}.')
++                    if order_type == 'scanned':
++                        file_pages = max(file_pages, copies_int)
++                elif not current_file.name.lower().endswith(('.png', '.jpg', '.jpeg')):
++                    raise ValueError('Passport orders need a photo (PNG or JPG).')
+ 
+                 file_notes = f"{notes}\n(File {idx+1} of {len(files)})" if len(files) > 1 else notes
+ 
+@@ -194,7 +196,7 @@
+                     station=station,
+                     file=current_file,
+                     file_name=current_file.name if hasattr(current_file, 'name') else f'file_{idx+1}',
+-                    page_count=pages_per_file,
++                    page_count=file_pages,
+                     is_color=is_color,
+                     is_double_sided=is_double_sided,
+                     binding=binding,
+@@ -207,12 +209,6 @@
+                     copies=copies_int,
+                 )
+                 
+-                if file_calculated_price != '0':
+-                    try:
+-                        order.total_price = Decimal(file_calculated_price)
+-                    except Exception:
+-                        pass
+-                        
+                 order.save()
+                 created_orders.append(order)
+                 logger.info(f"✅ ORDER SAVED: order #{order.id}, file={order.file_name}")
+diff -ruN a/backend/payments/models.py b/backend/payments/models.py
+--- a/backend/payments/models.py	2026-12-21 09:07:08.869819361 +0000
++++ b/backend/payments/models.py	2026-12-21 09:07:08.876915164 +0000
+@@ -217,7 +217,8 @@
+     
+     def mark_as_expired(self):
+         """Mark payment as expired if not completed within timeframe."""
+-        if self.status == 'pending':
++        # A student who sent a transaction ID may have paid: an admin must approve or reject it.
++        if self.status == 'pending' and not (self.transaction_id or '').strip():
+             self.status = 'expired'
+             self.status_reason = 'Payment not completed within required timeframe'
+             self.save()
