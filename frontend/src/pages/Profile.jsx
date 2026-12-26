@@ -44,6 +44,7 @@ function WhatsAppToggle() {
   return (
     <div className="stack">
       <p className="muted small" style={{ margin: 0 }}>{data.phone ? `Updates go to ${data.phone}. Change the number under your profile details.` : 'Add a phone number to your profile to use this.'}</p>
+      {data.worker_online === false && <p className="small" style={{ margin: 0, color: 'var(--magenta)' }}>The WhatsApp sender is offline at the moment. Messages wait and are sent when it is back.</p>}
       <div className="row">
         {data.enabled ? <Button variant="ghost" loading={busy === 'off'} onClick={() => call({ enabled: false }, 'off')}>Turn off</Button> : <Button variant="primary" loading={busy === 'on'} disabled={!data.phone} onClick={() => call({ enabled: true }, 'on')}>Turn on</Button>}
         {data.enabled && <Button variant="ghost" loading={busy === 'test'} onClick={() => call({ test: true }, 'test')}>Send a test message</Button>}

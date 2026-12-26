@@ -10,8 +10,10 @@ template: set WHATSAPP_TEMPLATE_NAME (one body variable, the message). Without a
 message is sent, which WhatsApp only delivers if the client wrote to your number in the last 24 hours.
 """
 import logging
+import os
 import re
 import threading
+import time
 
 import requests
 from django.conf import settings
@@ -31,8 +33,28 @@ def gateway_configured():
     return bool(getattr(settings, 'WHATSAPP_GATEWAY_URL', ''))
 
 
+def worker_key():
+    return os.environ.get('WORKER_KEY', '')
+
+
+def queue_configured():
+    """The sender program (whatsapp-gateway) picks messages up over the internet, so it can run on your phone."""
+    return bool(worker_key())
+
+
 def configured():
-    return cloud_configured() or gateway_configured()
+    return cloud_configured() or gateway_configured() or queue_configured()
+
+
+def worker_online():
+    """True if the sender program asked for messages in the last few minutes."""
+    from django.core.cache import cache
+    return bool(cache.get('wa_worker_seen'))
+
+
+def mark_worker_seen():
+    from django.core.cache import cache
+    cache.set('wa_worker_seen', time.time(), 180)
 
 
 def normalize_phone(raw):
@@ -55,7 +77,7 @@ def send_whatsapp(phone, text):
     if not to:
         return False, 'Add a valid phone number to your profile first.'
     if not cloud_configured():
-        return _send_gateway(to, text)
+        return _send_gateway(to, text) if gateway_configured() else _enqueue(to, text)
     template = getattr(settings, 'WHATSAPP_TEMPLATE_NAME', '')
     if template:
         body = {'messaging_product': 'whatsapp', 'to': to, 'type': 'template', 'template': {
@@ -76,6 +98,12 @@ def send_whatsapp(phone, text):
             msg = ''
         logger.warning('WhatsApp rejected message (%s): %s', r.status_code, msg)
         return False, msg or 'WhatsApp did not accept the message.'
+    return True, ''
+
+
+def _enqueue(to, text):
+    from .models import WhatsAppQueue
+    WhatsAppQueue.objects.create(phone=to, text=text[:1500])
     return True, ''
 
 

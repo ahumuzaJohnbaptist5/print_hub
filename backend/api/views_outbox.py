@@ -11,7 +11,7 @@ from .permissions import IsAdminRole
 
 def ser(e, full=True):
     d = {'id': e.id, 'to': e.to, 'subject': e.subject, 'kind': e.kind, 'status': e.status,
-         'created_at': e.created_at, 'sent_at': e.sent_at}
+         'created_at': e.created_at, 'sent_at': e.sent_at, 'error': e.error, 'tries': e.tries}
     if full:
         d['body'] = e.body
         d['bcc'] = e.bcc

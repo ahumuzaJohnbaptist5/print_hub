@@ -174,10 +174,110 @@ class OutboxEmail(models.Model):
     html = models.TextField(blank=True)
     bcc = models.TextField(blank=True)          # announcement batches: many hidden recipients in one message
     kind = models.CharField(max_length=10, default='other', db_index=True)   # reset, order, announce, other
+    tries = models.PositiveSmallIntegerField(default=0)        # failed automatic sends
+    error = models.CharField(max_length=200, blank=True)
     status = models.CharField(max_length=8, default='pending', db_index=True)   # pending, sent
     created_at = models.DateTimeField(auto_now_add=True)
     sent_at = models.DateTimeField(null=True, blank=True)
     sent_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        ordering = ['-created_at']
+
+
+class WhatsAppQueue(models.Model):
+    """A WhatsApp message waiting for the sender program (whatsapp-gateway) to pick it up and send it."""
+    phone = models.CharField(max_length=20)
+    text = models.TextField()
+    status = models.CharField(max_length=8, default='pending', db_index=True)   # pending, claimed, sent, failed, expired
+    tries = models.PositiveSmallIntegerField(default=0)
+    error = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['id']
+
+
+# ---------------------------------------------------------------- PrintHub Cares (child education fund)
+
+class CareSettings(models.Model):
+    """One row: the words and numbers on the public Impact page."""
+    title = models.CharField(max_length=80, default='PrintHub Cares')
+    tagline = models.CharField(max_length=200, default='Helping children in Kabale believe in their dreams through education.')
+    story = models.TextField(blank=True)
+    learners_reached = models.PositiveIntegerField(default=0)
+    schools_reached = models.PositiveIntegerField(default=0)
+    contact_phone = models.CharField(max_length=20, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @classmethod
+    def load(cls):
+        obj = cls.objects.first()
+        return obj or cls.objects.create()
+
+
+class CareSchool(models.Model):
+    name = models.CharField(max_length=120)
+    place = models.CharField(max_length=120, blank=True)
+    pupils = models.PositiveIntegerField(default=0)
+    needs = models.CharField(max_length=300, blank=True)
+    goal = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+
+class CareDonation(models.Model):
+    SOURCES = [('donate', 'Donation'), ('roundup', 'Round up'), ('sponsor', 'Sponsor a school')]
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    school = models.ForeignKey(CareSchool, null=True, blank=True, on_delete=models.SET_NULL, related_name='donations')
+    name = models.CharField(max_length=80, blank=True)
+    anonymous = models.BooleanField(default=False)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    source = models.CharField(max_length=10, default='donate')
+    method = models.CharField(max_length=10)                     # mtn, airtel, wallet, cash
+    phone = models.CharField(max_length=20, blank=True)
+    transaction_id = models.CharField(max_length=100, blank=True)
+    transaction_message = models.TextField(blank=True)
+    order_id = models.PositiveIntegerField(null=True, blank=True)
+    status = models.CharField(max_length=10, default='pending', db_index=True)   # pending, confirmed, rejected
+    note = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+
+class CareSpend(models.Model):
+    """Money spent for the children. Every row should point at a receipt so donors can check it."""
+    CATEGORIES = [('books', 'Books and reading'), ('prizes', 'Prizes'), ('printing', 'Printing'), ('transport', 'Transport'),
+                  ('food', 'Food and drinks'), ('equipment', 'Equipment'), ('other', 'Other')]
+    spent_on = models.DateField()
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    category = models.CharField(max_length=12, default='other')
+    description = models.CharField(max_length=200)
+    school = models.ForeignKey(CareSchool, null=True, blank=True, on_delete=models.SET_NULL, related_name='spends')
+    receipt = models.CharField(max_length=200, blank=True)       # receipt number or a link to a photo
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-spent_on', '-id']
+
+
+class CareVolunteer(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    name = models.CharField(max_length=80)
+    phone = models.CharField(max_length=20)
+    email = models.CharField(max_length=120, blank=True)
+    message = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=10, default='new')      # new, contacted, active, declined
+    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ['-created_at']

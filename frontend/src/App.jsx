@@ -43,6 +43,8 @@ const Finance = lazy(() => import('./pages/Finance'));
 const AdminSettings = lazy(() => import('./pages/AdminSettings'));
 const AdminEmail = lazy(() => import('./pages/AdminEmail'));
 const AdminOutbox = lazy(() => import('./pages/AdminOutbox'));
+const Cares = lazy(() => import('./pages/Cares'));
+const AdminCares = lazy(() => import('./pages/AdminCares'));
 
 function NotFound() {
   return <div className="wrap page"><h1>Page not found</h1><p className="muted">The page you asked for does not exist or has moved.</p><a className="btn primary" href="/">Go home</a></div>;
@@ -65,6 +67,9 @@ export default function App() {
           <Route path="kabale" element={<Home />} />
           <Route path="track" element={<Track />} />
           <Route path="share" element={<Share />} />
+          <Route path="cares" element={<Cares />} />
+          <Route path="impact" element={<Redirect to="/cares" />} />
+          <Route path="admin/cares" element={guard(<AdminCares />, ['admin'])} />
           <Route path="auth/login" element={<Auth.Login />} />
           <Route path="auth/register" element={<Auth.Register />} />
           <Route path="auth/forgot" element={<Auth.Forgot />} />

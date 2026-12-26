@@ -780,3 +780,141 @@ class AnnouncementTests(BaseCase):
         self.assertTrue(self.client.get('/api/v1/email/prefs/').json()['announcements'])
         self.assertFalse(self.client.post('/api/v1/email/prefs/', {'announcements': False}, format='json').json()['announcements'])
         self.assertTrue(self.client.post('/api/v1/email/prefs/', {'announcements': True}, format='json').json()['announcements'])
+
+
+class WorkerTests(BaseCase):
+    KEY = 'test-worker-key'
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        p = mock.patch.dict('os.environ', {'WORKER_KEY': self.KEY})
+        p.start()
+        self.addCleanup(p.stop)
+        self.client.credentials()
+
+    def hdr(self, key=None):
+        return {'HTTP_X_WORKER_KEY': key or self.KEY}
+
+    def test_needs_the_key(self):
+        self.assertEqual(self.client.get('/api/v1/worker/whatsapp/next/').status_code, 401)
+        self.assertEqual(self.client.get('/api/v1/worker/outbox/next/', **self.hdr('wrong')).status_code, 401)
+
+    def test_whatsapp_queue_roundtrip(self):
+        from api.models import WhatsAppQueue
+        from api.whatsapp import send_whatsapp, worker_online
+        ok, why = send_whatsapp('0772123456', 'PrintHub: your order is ready')
+        self.assertEqual((ok, why), (True, ''))
+        self.assertEqual(WhatsAppQueue.objects.get().phone, '256772123456')
+        r = self.client.get('/api/v1/worker/whatsapp/next/', **self.hdr())
+        self.assertEqual(r.status_code, 200, r.content)
+        msgs = r.json()['messages']
+        self.assertEqual([m['to'] for m in msgs], ['256772123456'])
+        self.assertTrue(worker_online())
+        # claimed rows are not handed out again straight away
+        self.assertEqual(self.client.get('/api/v1/worker/whatsapp/next/', **self.hdr()).json()['messages'], [])
+        r = self.client.post(f"/api/v1/worker/whatsapp/{msgs[0]['id']}/done/", {'ok': True}, format='json', **self.hdr())
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(WhatsAppQueue.objects.get().status, 'sent')
+
+    def test_outbox_email_roundtrip_and_failures(self):
+        from api.models import OutboxEmail
+        a = OutboxEmail.objects.create(to='alice@example.com', subject='Reset', body='link', kind='reset')
+        b = OutboxEmail.objects.create(to='bad@example', subject='Hi', body='x')
+        r = self.client.get('/api/v1/worker/outbox/next/', **self.hdr())
+        self.assertEqual(sorted(e['id'] for e in r.json()['emails']), [a.id, b.id])
+        self.client.post(f'/api/v1/worker/outbox/{a.id}/done/', {'ok': True}, format='json', **self.hdr())
+        self.client.post(f'/api/v1/worker/outbox/{b.id}/done/', {'ok': False, 'error': 'refused', 'permanent': True}, format='json', **self.hdr())
+        a.refresh_from_db(); b.refresh_from_db()
+        self.assertEqual((a.status, a.body), ('sent', ''))
+        self.assertEqual((b.status, b.error, b.tries), ('pending', 'refused', 3))
+        self.assertEqual(self.client.get('/api/v1/worker/outbox/next/', **self.hdr()).json()['emails'], [])
+
+
+class CaresTests(BaseCase):
+    def credit_wallet(self, amt):
+        from api import wallet
+        wallet.credit(self.client_user, amt, 'topup', 't')
+
+    def test_overview_is_public(self):
+        r = self.client.get('/api/v1/care/')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['totals']['raised'], 0)
+
+    def test_momo_gift_waits_then_counts_after_admin_confirms(self):
+        r = self.client.post('/api/v1/care/donate/', {'amount': 5000, 'payment_method': 'mtn', 'customer_phone': '0772000000',
+                                                      'transaction_id': 'abc123', 'name': 'Sam'}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(self.client.get('/api/v1/care/').json()['totals']['raised'], 0)
+        dup = self.client.post('/api/v1/care/donate/', {'amount': 5000, 'payment_method': 'mtn', 'customer_phone': '0772000000',
+                                                        'transaction_id': 'ABC123'}, format='json')
+        self.assertEqual(dup.status_code, 400)
+        self.as_user(self.client_user)
+        self.assertEqual(self.client.get('/api/v1/care/admin/').status_code, 403)
+        self.as_user(self.admin)
+        gid = r.json()['donation']['id']
+        self.assertEqual(self.client.post('/api/v1/care/admin/act/', {'action': 'confirm', 'id': gid}, format='json').status_code, 200)
+        self.client.credentials()
+        t = self.client.get('/api/v1/care/').json()
+        self.assertEqual(t['totals']['raised'], 5000)
+        self.assertEqual(t['recent'][0]['who'], 'Sam')
+
+    def test_anonymous_gift_hides_name(self):
+        from api.models import CareDonation
+        CareDonation.objects.create(name='Secret', anonymous=True, amount=1000, method='cash', status='confirmed')
+        self.assertEqual(self.client.get('/api/v1/care/').json()['recent'][0]['who'], 'Anonymous')
+
+    def test_wallet_gift_needs_login_and_balance(self):
+        body = {'amount': 1000, 'payment_method': 'wallet'}
+        self.assertEqual(self.client.post('/api/v1/care/donate/', body, format='json').status_code, 401)
+        self.as_user(self.client_user)
+        self.assertEqual(self.client.post('/api/v1/care/donate/', body, format='json').status_code, 402)
+        self.credit_wallet(3000)
+        self.assertEqual(self.client.post('/api/v1/care/donate/', body, format='json').status_code, 201)
+        from api import wallet
+        self.assertEqual(wallet.balance(self.client_user), 2000)
+        self.assertEqual(self.client.get('/api/v1/care/').json()['totals']['raised'], 1000)
+
+    def test_roundup_on_wallet_payment(self):
+        from api import wallet
+        self.as_user(self.client_user)
+        o = self.make_order(total_price=2000)
+        self.credit_wallet(2500)
+        r = self.client.post(f'/api/v1/orders/{o.id}/pay-wallet/', {'roundup': 500}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(wallet.balance(self.client_user), 0)
+        self.assertEqual(self.client.get('/api/v1/care/').json()['totals']['raised'], 500)
+
+    def test_roundup_skipped_when_wallet_too_small(self):
+        from api import wallet
+        self.as_user(self.client_user)
+        o = self.make_order(total_price=2000)
+        self.credit_wallet(2100)
+        r = self.client.post(f'/api/v1/orders/{o.id}/pay-wallet/', {'roundup': 500}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(wallet.balance(self.client_user), 100)
+        self.assertEqual(self.client.get('/api/v1/care/').json()['totals']['raised'], 0)
+
+    def test_admin_spend_school_report(self):
+        self.as_user(self.admin)
+        a = self.client.post('/api/v1/care/admin/act/', {'action': 'school', 'name': 'Kabale Primary', 'goal': 100000}, format='json')
+        self.assertEqual(a.status_code, 201, a.content)
+        sid = self.client.get('/api/v1/care/admin/').json()['schools'][0]['id']
+        self.client.post('/api/v1/care/admin/act/', {'action': 'cash', 'amount': 20000, 'school_id': sid, 'name': 'Leo Club'}, format='json')
+        s = self.client.post('/api/v1/care/admin/act/', {'action': 'spend', 'amount': 8000, 'description': 'Story books',
+                                                         'category': 'books', 'school_id': sid, 'receipt': 'R-17'}, format='json')
+        self.assertEqual(s.status_code, 201, s.content)
+        bad = self.client.post('/api/v1/care/admin/act/', {'action': 'spend', 'amount': 0, 'description': ''}, format='json')
+        self.assertEqual(bad.status_code, 400)
+        d = self.client.get('/api/v1/care/admin/').json()
+        self.assertEqual(d['totals'], {'raised': 20000, 'spent': 8000, 'available': 12000, 'supporters': 1})
+        self.assertEqual(d['schools'][0]['raised'], 20000)
+        self.assertEqual(d['report']['spent'], 8000)
+        self.assertEqual(d['report']['without_receipt'], 0)
+
+    def test_volunteer_signup(self):
+        r = self.client.post('/api/v1/care/volunteer/', {'name': 'Joy', 'phone': '0701234567'}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(self.client.post('/api/v1/care/volunteer/', {'name': ''}, format='json').status_code, 400)
+        self.as_user(self.admin)
+        self.assertEqual(len(self.client.get('/api/v1/care/admin/').json()['volunteers']), 1)

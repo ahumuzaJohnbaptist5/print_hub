@@ -51,6 +51,7 @@ export default function AdminOutbox() {
                 <Badge kind={e.kind === 'reset' ? 'warn' : 'info'}>{KIND[e.kind] || e.kind}</Badge>
               </div>
               <div>{e.subject}</div>
+              {e.error && <div className="small" style={{ color: 'var(--magenta)' }}>Auto-send failed ({e.tries} tries): {e.error}</div>}
               <div className="muted small">{tab === 'sent' ? `Sent ${dateTime(e.sent_at)}` : dateTime(e.created_at)}</div>
               {tab === 'pending' && (
                 <>

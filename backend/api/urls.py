@@ -3,6 +3,8 @@ from django.urls import path
 from . import views_extra as extra
 from . import views_email as mail
 from . import views_outbox as outbox
+from . import views_worker as worker
+from . import views_care as cares
 from . import views_more as more
 from . import views_drop as drop
 from . import (views_auth as auth, views_finance as fin, views_misc as misc, views_orders as orders,
@@ -108,6 +110,15 @@ urlpatterns = [
     path('email/status/', mail.email_status),
     path('email/send/', mail.email_send),
     path('email/prefs/', mail.email_prefs),
+    path('care/', cares.overview),
+    path('care/donate/', cares.donate),
+    path('care/volunteer/', cares.volunteer),
+    path('care/admin/', cares.admin_overview),
+    path('care/admin/act/', cares.admin_act),
+    path('worker/whatsapp/next/', worker.whatsapp_next),
+    path('worker/whatsapp/<int:msg_id>/done/', worker.whatsapp_done),
+    path('worker/outbox/next/', worker.outbox_next),
+    path('worker/outbox/<int:email_id>/done/', worker.outbox_done),
     path('outbox/', outbox.outbox_list),
     path('outbox/<int:email_id>/sent/', outbox.outbox_mark_sent),
     path('outbox/<int:email_id>/delete/', outbox.outbox_delete),

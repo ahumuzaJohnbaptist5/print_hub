@@ -79,3 +79,8 @@ class PickupVerifyThrottle(FlexibleRateThrottle):
 class WhatsAppTestThrottle(FlexibleRateThrottle):
     scope = 'whatsapp_test'
     rate_string = '5/10m'
+
+
+class CareThrottle(FlexibleRateThrottle):
+    scope = 'care_submit'
+    rate_string = '10/10m'

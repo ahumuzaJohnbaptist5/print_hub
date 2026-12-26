@@ -31,3 +31,19 @@ Then open Profile > WhatsApp updates > Turn on > Send a test message.
 
 The gateway only listens on `127.0.0.1`, so it must run on the same machine as Django. On a hosted server
 such as Render's free plan it cannot keep a login, so use it on your own phone/PC, or use the official API there.
+
+## Pull mode (easiest, no tunnel, works with Render)
+
+Render cannot reach your phone, so let the gateway ask the site for messages instead.
+
+1. On Render add the env var `WORKER_KEY` = a long random secret (type it yourself, never share it).
+2. In Termux:
+   ```
+   termux-wake-lock
+   cd ~/print_hub/whatsapp-gateway
+   SITE_URL=https://www.printhubug.com WORKER_KEY=your-secret PAIR_PHONE=2567XXXXXXXX node index.js
+   ```
+   `PAIR_PHONE` is the WhatsApp number to link. It prints an 8 character code: WhatsApp > Linked devices > Link a device > Link with phone number instead. Leave `PAIR_PHONE` out to get a QR code instead.
+3. Keep it running (tmux or `nohup node index.js &`). Messages older than 3 hours are dropped.
+
+Use a spare SIM. Unofficial automation can get a number banned, so send only order updates and keep the gap between messages.

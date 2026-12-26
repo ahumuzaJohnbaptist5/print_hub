@@ -418,3 +418,14 @@ body { overflow-x: clip; }
 .share-banner > span:nth-child(2) { flex: 1; min-width: 0; } .share-banner strong { display: block; }
 .share-ico { font-size: 1.8rem; width: 3rem; height: 3rem; display: grid; place-items: center; border-radius: 50%; background: #fff; color: var(--cyan); flex: none; }
 @media (max-width: 560px) { .share-banner { flex-wrap: wrap; } .share-banner .btn { width: 100%; text-align: center; } }
+
+/* PrintHub Cares */
+.care-hero { padding: 2rem 1.5rem; border-radius: var(--radius); background: linear-gradient(135deg, #fff4dc, #ffe3ef 55%, #e3f0ff); display: grid; gap: .8rem; }
+.care-hero h1 { margin: 0; }
+.care-hero .lead { margin: 0; font-size: 1.15rem; color: var(--ink-2); max-width: 46ch; }
+.care-bar { height: 10px; border-radius: 6px; background: #e8edf6; overflow: hidden; }
+.care-bar span { display: block; height: 100%; background: var(--magenta); border-radius: 6px; }
+.care-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
+.care-list li { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; border-bottom: 1px solid #e8edf6; padding-bottom: .5rem; }
+.care-roundup { display: flex; justify-content: space-between; align-items: center; gap: .8rem; flex-wrap: wrap; padding: .7rem .9rem; border-radius: var(--radius); background: #fff4dc; }
+@media print { .nav, .foot, .alerts-prompt, .seg, .btn, nav { display: none !important; } .report { gap: 1rem; } }

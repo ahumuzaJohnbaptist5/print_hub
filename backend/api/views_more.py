@@ -19,6 +19,7 @@ from payments.models import Payment
 from . import wallet
 from .alerts import day_summary, send_daily_summary, stock_alerts
 from .audit import audit
+from . import care
 from .models import Invoice, OrderIssue, TopUp, WalletTxn
 from .permissions import IsAdminRole, IsStaffMember, is_admin, is_agent
 from .utils import as_decimal, as_int, clean_text, money, normalize_ug_phone, paginated, sms_check
@@ -154,7 +155,11 @@ def pay_with_wallet(request, order_id):
             transaction.set_rollback(True)
             return _bad('Could not complete the payment.', 500)
         wallet.credit(user, -total, 'spend', f'order-{order.id}', f'Order #{order.id}')
-    return Response({'detail': f'Paid UGX {int(total):,} from your wallet. Order #{order.id} is now paid.', 'balance': money(wallet.balance(user))})
+        gave = care.take_roundup(user, order, request.data.get('roundup'))
+    msg = f'Paid UGX {int(total):,} from your wallet. Order #{order.id} is now paid.'
+    if gave:
+        msg += f' Thank you for giving UGX {int(gave):,} to the children.'
+    return Response({'detail': msg, 'balance': money(wallet.balance(user)), 'roundup': money(gave)})
 
 
 @api_view(['GET'])

@@ -31,6 +31,7 @@ export default function Pay() {
   const [formError, setFormError] = useState('');
   const [copied, setCopied] = useState(false);
   const [extracted, setExtracted] = useState(null);
+  const [give, setGive] = useState(0);
 
   useEffect(() => {
     const d = saved.data?.find((m) => m.is_default) || saved.data?.[0];
@@ -73,7 +74,7 @@ export default function Pay() {
   const bal = wallet.data?.balance || 0;
   const payWallet = async () => {
     setWbusy(true);
-    try { const r = await api.post(`/orders/${id}/pay-wallet/`, {}); toast.success(r.detail); nav(`/orders/${id}`, { replace: true }); }
+    try { const r = await api.post(`/orders/${id}/pay-wallet/`, { roundup: give }); toast.success(r.detail); nav(`/orders/${id}`, { replace: true }); }
     catch (err) { toast.error(err.message); if (err.status === 402) setShowTopUp(true); } finally { setWbusy(false); }
   };
   const requestInvoice = async () => {
@@ -91,6 +92,10 @@ export default function Pay() {
             {bal >= o.total_price
               ? <Button variant="primary" loading={wbusy} onClick={payWallet}>{t('pay.wallet')}</Button>
               : <Button variant="ghost" onClick={() => setShowTopUp(!showTopUp)}>Add {ugx(Math.ceil(o.total_price - bal))} to wallet</Button>}</div>
+          {bal >= o.total_price + 200 && (
+            <div className="care-roundup"><span><strong>Round up for children</strong> <span className="muted small">A little extra from your wallet helps pupils in Kabale. <Link to="/cares">Learn more</Link></span></span>
+              <span className="row">{[0, 200, 500, 1000].filter((a) => a === 0 || bal >= o.total_price + a).map((a) => <button type="button" key={a} className={`btn sm ${give === a ? 'primary' : 'ghost'}`} onClick={() => setGive(a)}>{a === 0 ? 'No' : ugx(a)}</button>)}</span></div>
+          )}
           {showTopUp && bal < o.total_price && <TopUpForm merchants={wallet.data.merchants} need={o.total_price - bal} onDone={() => wallet.reload()} />}
         </section>
       )}

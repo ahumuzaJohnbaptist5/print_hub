@@ -7,7 +7,7 @@ import { useFetch, useForm, useTitle } from '../lib/hooks';
 import { useT } from '../lib/i18n';
 import { useToast } from '../lib/store';
 
-const KIND = { topup: 'Top-up', spend: 'Order payment', refund: 'Refund', adjust: 'Adjustment' };
+const KIND = { topup: 'Top-up', spend: 'Order payment', refund: 'Refund', adjust: 'Adjustment', care: 'Gift for children' };
 
 export function TopUpForm({ merchants = [], need, onDone }) {
   const toast = useToast();

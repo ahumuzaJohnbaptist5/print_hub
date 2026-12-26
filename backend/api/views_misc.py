@@ -359,7 +359,7 @@ def whatsapp_settings(request):
     """GET: current choice. POST {enabled} to opt in or out; POST {test: true} sends a test message to yourself."""
     from .models import WhatsAppOptIn
     from .throttles import WhatsAppTestThrottle
-    from .whatsapp import configured, normalize_phone, send_whatsapp
+    from .whatsapp import cloud_configured, configured, gateway_configured, normalize_phone, queue_configured, send_whatsapp, worker_online
     user = request.user
     opt, _ = WhatsAppOptIn.objects.get_or_create(user=user)
     if request.method == 'POST':
@@ -369,7 +369,7 @@ def whatsapp_settings(request):
             ok, why = send_whatsapp(user.phone_number, 'PrintHub: this is a test. You will get order updates here.')
             if not ok:
                 return Response({'detail': why}, status=400)
-            return Response({'detail': 'Test message sent. Check WhatsApp.', 'enabled': opt.enabled})
+            return Response({'detail': 'Test message queued. It arrives on WhatsApp within a minute.', 'enabled': opt.enabled})
         if 'enabled' in request.data:
             want = str(request.data.get('enabled')).lower() in ('1', 'true', 'yes', 'on')
             if want and not normalize_phone(user.phone_number):
@@ -378,5 +378,6 @@ def whatsapp_settings(request):
             opt.save(update_fields=['enabled', 'updated_at'])
     return Response({
         'enabled': opt.enabled, 'configured': configured(),
+        'worker_online': worker_online() if queue_configured() and not cloud_configured() and not gateway_configured() else None,
         'phone': normalize_phone(user.phone_number) and f'+{normalize_phone(user.phone_number)}',
     })
