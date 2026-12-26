@@ -16,11 +16,15 @@ def get_referral_code_from_request(request):
     """Extract referral code from request"""
     return request.GET.get('ref') or request.POST.get('referral_code')
 
-def process_referral_signup(request, user):
-    """Process referral when a new user signs up"""
+def process_referral_signup(request, user, code=None):
+    """Process referral when a new user signs up.
+
+    ``code`` may be passed explicitly (JSON API); otherwise it is read from the request
+    query string / form data as before.
+    """
     from .models import Referral, ReferralCode, ReferralBonus
     
-    code = get_referral_code_from_request(request)
+    code = code or get_referral_code_from_request(request)
     if not code:
         return None
     

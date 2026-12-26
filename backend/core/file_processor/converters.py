@@ -3,7 +3,6 @@ import os
 import io
 from PIL import Image
 import PyPDF2
-from docx2pdf import convert
 import subprocess
 
 class FileConverter:
